@@ -70,6 +70,13 @@ impl Auth {
         (g.pin.value.clone(), rotated)
     }
 
+    /// Discard the current PIN and generate a fresh one (menu "New PIN").
+    pub fn rotate_pin(&self) -> String {
+        let mut g = self.inner.lock().unwrap();
+        g.pin = new_pin(self.ttl);
+        g.pin.value.clone()
+    }
+
     /// Validate a Hello. On success returns a session token.
     pub fn authenticate(&self, pin: Option<&str>, token: Option<&str>) -> Result<String, PairError> {
         let mut g = self.inner.lock().unwrap();
