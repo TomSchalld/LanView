@@ -134,3 +134,33 @@ Known limits: CapsLock not forwarded; browser-reserved shortcuts (Cmd+Q/W/T, etc
 - Tokens are held in memory only; restarting the host invalidates them (the viewer then falls back to the PIN form).
 - The viewer auto-reconnects with its stored token after an unexpected drop, and stops if the host rejects the token.
 - The host drops a viewer that sends nothing for 10 s (the viewer pings), so a half-open connection cannot hold the single-controller slot.
+
+## Audio and clipboard (M4)
+
+**Audio.** ScreenCaptureKit delivers 48 kHz stereo float PCM (the host's own audio is excluded). The host encodes it with
+AudioToolbox to AAC-LC at 128 kbit/s in 1024-frame packets. Messages:
+- `0x13` AUDIO_CONFIG (host to viewer, sent once before the first packet): JSON `{codec:"mp4a.40.2", sampleRate:48000, channels:2, description:"<hex AudioSpecificConfig>"}`.
+- `0x14` AUDIO_FRAME: `[pts_us u64][raw AAC packet]`. The pts uses the same clock as video.
+
+The viewer decodes with WebCodecs `AudioDecoder` and schedules buffers gaplessly on an `AudioContext` with about 80 ms of lead.
+It drops audio when more than 350 ms ahead. Browsers keep the context suspended until a user gesture, so the first click or key press
+unlocks sound. If the host's audio encoder fails to start, video still works and no audio is sent.
+
+**Clipboard (text only, max 1 MB).** `0x30` CLIPBOARD, in both directions, payload is UTF-8 text.
+- Host to viewer: the host polls `NSPasteboard.changeCount` every 250 ms. Existing contents at connect time are not sent.
+- Viewer to host: the viewer reads `navigator.clipboard` when the page regains focus or the canvas is clicked, and on `paste` events. Browsers may ask permission, and Safari only allows it during a gesture. Failures are silent.
+- Both sides remember the last synced text, so a value is never echoed back.
+
+## To verify later
+
+Implemented but not yet tested on real hardware:
+- M3: mouse and keyboard injection (needs Accessibility permission), the single-controller limit, `--port`.
+- M4 audio: host capture, AAC encode, and playback in the viewer (also check A/V sync and the first-gesture unlock).
+- M4 clipboard: both directions, especially from a mobile browser (taps, permission prompts, input lag). Plan: add "Paste to host" and "Copy from host" buttons in M5.
+- Viewer behaviour in Safari, Firefox and Vivaldi, and the viewer JavaScript has never been syntax-checked automatically.
+
+## Mobile input (M5, unverified)
+- Touch: tap = click (double/triple tap = multi-click), long-press (500 ms) = right click, one-finger drag = left drag, two-finger drag = scroll, pinch = local zoom (pan with two fingers while zoomed; pinch back to 1x to scroll again).
+- Keyboard button opens a hidden input; text is sent as `0x24` TEXT messages (UTF-8, max 64 bytes) typed via CGEvent unicode strings; Backspace/Enter/Tab/Esc/arrows are sent as key events.
+- "Paste to host" / "Copy from host" buttons replace reliance on focus-triggered clipboard reads. RTT is shown in the toolbar.
+- To verify on a phone: tap accuracy, scroll direction/speed, backspace on an empty field (some Android keyboards send keyCode 229), IME composition.
