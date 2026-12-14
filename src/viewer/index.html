@@ -19,6 +19,12 @@
   #screen { display:none; position:fixed; inset:0; width:100vw; height:100vh; object-fit:contain; background:#000; }
   body.live main { display:none; } body.live #screen { display:block; }
   small { display:block; margin-top:2rem; color:var(--mut); }
+#bar{position:fixed;right:8px;bottom:8px;display:none;gap:6px;z-index:8;opacity:.75}
+body.live #bar{display:flex}
+#bar button{margin:0;width:auto;padding:.4rem .7rem;font-size:.85rem;background:rgba(40,40,44,.85)}
+#rtt{align-self:center;color:#fff;font:12px ui-monospace,monospace;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:6px}
+#kb{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px;letter-spacing:0}
+#screen{transform-origin:0 0;touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 #toast{position:fixed;left:50%;top:12px;transform:translateX(-50%);max-width:80vw;padding:8px 14px;border-radius:8px;background:#b45309;color:#fff;font:14px system-ui;display:none;z-index:9}
 </style>
 </head>
@@ -34,10 +40,12 @@
   <small id="caps"></small>
 </main>
 <canvas id="screen" tabindex="0"></canvas>
+<div id="bar"><span id="rtt"></span><button id="bkb" type="button">Keyboard</button><button id="bpaste" type="button">Paste to host</button><button id="bcopy" type="button">Copy from host</button></div>
+<input id="kb" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input">
 <div id="toast" role="alert"></div>
 <script>
 "use strict";
-const MSG = { HELLO: 1, WELCOME: 2, ERROR: 0x7f, PING: 0x41, VCONFIG: 0x10, VFRAME: 0x11, KEYREQ: 0x12, MMOVE: 0x20, MBTN: 0x21, SCROLL: 0x22, KEY: 0x23, NOTICE: 0x7e };
+const MSG = { HELLO: 1, WELCOME: 2, ERROR: 0x7f, PING: 0x41, VCONFIG: 0x10, VFRAME: 0x11, KEYREQ: 0x12, MMOVE: 0x20, MBTN: 0x21, SCROLL: 0x22, KEY: 0x23, NOTICE: 0x7e, ACONFIG: 0x13, AFRAME: 0x14, CLIP: 0x30, TEXT: 0x24 };
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
 const store = {
@@ -85,6 +93,83 @@ function onVideoFrame(b) {
   const ts = Number(new DataView(b.buffer, b.byteOffset + 2, 8).getBigUint64(0));
   vdec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts, data: b.subarray(10) }));
 }
+
+// ---- Audio: AAC packets -> WebCodecs AudioDecoder -> gapless scheduling on an AudioContext ----
+let actx = null, adec = null, nextT = 0;
+const AUDIO_LEAD = 0.08, AUDIO_MAX = 0.35;   // seconds of lead; beyond MAX we drop to stay low-latency
+function audioCtx() {
+  try { actx ??= new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" }); } catch {}
+  return actx;
+}
+// Browsers keep audio suspended until a user gesture.
+function unlockAudio() { const c = audioCtx(); if (c && c.state !== "running") c.resume().catch(() => {}); }
+for (const ev of ["pointerdown", "keydown", "touchend", "submit"]) document.addEventListener(ev, unlockAudio, { capture: true });
+function resetAudio() { try { adec?.close(); } catch {} adec = null; nextT = 0; }
+function configureAudio(cfg) {
+  resetAudio();
+  const c = audioCtx();
+  if (!hasAudio || !c) return;
+  const description = Uint8Array.from(cfg.description.match(/../g).map((h) => parseInt(h, 16)));
+  adec = new AudioDecoder({
+    output(d) {
+      try {
+        if (c.state !== "running") return;
+        const n = d.numberOfFrames, ch = d.numberOfChannels;
+        const buf = c.createBuffer(ch, n, d.sampleRate);
+        for (let i = 0; i < ch; i++) {
+          const plane = new Float32Array(n);
+          d.copyTo(plane, { planeIndex: i, format: "f32-planar" });
+          buf.copyToChannel(plane, i);
+        }
+        const now = c.currentTime;
+        if (nextT < now + 0.01) nextT = now + AUDIO_LEAD;          // underrun: re-prime
+        else if (nextT > now + AUDIO_MAX) return;                   // too far ahead: drop
+        const src = c.createBufferSource();
+        src.buffer = buf; src.connect(c.destination); src.start(nextT);
+        nextT += buf.duration;
+      } finally { d.close(); }
+    },
+    error() { resetAudio(); },
+  });
+  adec.configure({ codec: cfg.codec, sampleRate: cfg.sampleRate, numberOfChannels: cfg.channels, description });
+}
+function onAudioFrame(b) {
+  if (!adec || adec.state !== "configured" || adec.decodeQueueSize > 20) return;
+  const ts = Number(new DataView(b.buffer, b.byteOffset + 1, 8).getBigUint64(0));
+  adec.decode(new EncodedAudioChunk({ type: "key", timestamp: ts, data: b.subarray(9) }));
+}
+
+// ---- Clipboard (text only). Host -> viewer on receive; viewer -> host when the page regains focus. ----
+let lastClip = "", hostClip = "";
+function sendClip(text) {
+  if (!text || text === lastClip || ws?.readyState !== 1) return;
+  const bytes = enc.encode(text);
+  if (bytes.length > 1048576) return toast("Clipboard too large to sync (limit 1 MB)");
+  lastClip = text;
+  ws.send(frame(MSG.CLIP, bytes));
+}
+async function pullLocalClipboard() {
+  if (!document.body.classList.contains("live") || !navigator.clipboard?.readText) return;
+  try { sendClip(await navigator.clipboard.readText()); } catch {}   // permission denied / no gesture: skip silently
+}
+async function onHostClip(text) {
+  hostClip = text;
+  lastClip = text;                                                    // set first so it is not echoed back
+  try { await navigator.clipboard.writeText(text); } catch {}
+}
+// Explicit buttons: a tap is a real user gesture, so mobile browsers allow clipboard access.
+$("bpaste").addEventListener("click", async () => {
+  try { const t = await navigator.clipboard.readText(); lastClip = ""; sendClip(t); toast(t ? "Pasted to host clipboard" : "Clipboard is empty"); }
+  catch { toast("Browser blocked clipboard access"); }
+});
+$("bcopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(hostClip); toast(hostClip ? "Copied host clipboard" : "Host clipboard is empty"); }
+  catch { toast("Browser blocked clipboard access"); }
+});
+window.addEventListener("focus", pullLocalClipboard);
+canvas.addEventListener("pointerdown", pullLocalClipboard);
+document.addEventListener("paste", (e) => sendClip(e.clipboardData?.getData("text/plain") || ""));
+
 let retries = 0;
 // With a saved token the PIN field is unnecessary: hide it (it returns if the host rejects the token).
 function updateForm() {
@@ -123,15 +208,22 @@ function connect(pin) {
       configureDecoder(JSON.parse(dec.decode(b.subarray(1))));
     } else if (b[0] === MSG.VFRAME) {
       onVideoFrame(b);
+    } else if (b[0] === MSG.ACONFIG) {
+      configureAudio(JSON.parse(dec.decode(b.subarray(1))));
+    } else if (b[0] === MSG.AFRAME) {
+      onAudioFrame(b);
+    } else if (b[0] === MSG.CLIP) {
+      onHostClip(dec.decode(b.subarray(1)));
     } else if (b[0] === MSG.NOTICE) {
       toast(dec.decode(b.subarray(1)));
     } else if (b[0] === MSG.PING) {
       const sent = new DataView(b.buffer, 1).getFloat64(0);
+      $("rtt").textContent = Math.round(performance.now() - sent) + " ms";
       if (!document.body.classList.contains("live")) status("Connected, RTT " + (performance.now() - sent).toFixed(1) + " ms", "ok");
     }
   };
   ws.onclose = () => {
-    stopPing(); resetDecoder(); document.body.classList.remove("live"); $("go").disabled = false;
+    stopPing(); resetDecoder(); resetAudio(); document.body.classList.remove("live"); $("go").disabled = false;
     // Token still stored => keep retrying with backoff (the PIN is single-use, so it can't be reused).
     // A rejected token is deleted by the ERROR handler, which ends the loop and brings the PIN form back.
     if (store.get("token")) {
@@ -223,6 +315,115 @@ canvas.addEventListener("wheel", (e) => {
   const c = (v) => Math.max(-32768, Math.min(32767, Math.round(-v * unit)));   // CG: positive = up/left
   sendInput(MSG.SCROLL, 4, (p) => { p.setInt16(0, c(e.deltaX)); p.setInt16(2, c(e.deltaY)); });
 }, { passive: false });
+
+// ---- Touch: tap = click, drag = drag, long-press = right click, two fingers = scroll ----
+const TAP_SLOP = 10, LONG_MS = 500;
+// Pinch zoom is done here (the page itself can't zoom: touch-action is none so taps reach the host).
+let zoom = { s: 1, tx: 0, ty: 0 };
+function applyZoom() {
+  const w = innerWidth, h = innerHeight;
+  zoom.s = Math.max(1, Math.min(5, zoom.s));
+  zoom.tx = Math.max(w * (1 - zoom.s), Math.min(0, zoom.tx));
+  zoom.ty = Math.max(h * (1 - zoom.s), Math.min(0, zoom.ty));
+  canvas.style.transform = zoom.s === 1 ? "" : `translate(${zoom.tx}px,${zoom.ty}px) scale(${zoom.s})`;
+}
+const dist2 = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+let tch = null, lastTap = { t: 0, x: 0, y: 0, n: 0 };
+function btnMsg(button, down, clicks, pos) {
+  sendInput(MSG.MBTN, 11, (p) => {
+    p.setUint8(0, button); p.setUint8(1, down ? 1 : 0); p.setUint8(2, clicks);
+    p.setFloat32(3, pos[0]); p.setFloat32(7, pos[1]);
+  });
+}
+function moveMsg(pos) { lastPos = pos; sendInput(MSG.MMOVE, 8, (p) => { p.setFloat32(0, pos[0]); p.setFloat32(4, pos[1]); }); }
+function endTouch() { if (tch) { clearTimeout(tch.timer); if (tch.down) btnMsg(0, false, tch.clicks, lastPos); } tch = null; }
+canvas.addEventListener("touchstart", (e) => {
+  if (!live()) return;
+  e.preventDefault();
+  if (e.touches.length >= 2) {                      // second finger: cancel any click, switch to scrolling
+    if (tch) { clearTimeout(tch.timer); if (tch.down) btnMsg(0, false, tch.clicks, lastPos); }
+    const [a, b] = e.touches;
+    tch = { scroll: true, cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2, d: dist2(a, b) };
+    return;
+  }
+  const t = e.touches[0], n = norm(t);
+  if (!n) return;
+  const now = performance.now();
+  const near = Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 30 && now - lastTap.t < 400;
+  tch = { x0: t.clientX, y0: t.clientY, pos: n, down: false, moved: false, long: false, clicks: near ? Math.min(lastTap.n + 1, 3) : 1 };
+  moveMsg(n);
+  tch.timer = setTimeout(() => {                    // long press without movement: right click
+    if (!tch || tch.moved || tch.scroll) return;
+    tch.long = true;
+    btnMsg(1, true, 1, tch.pos); btnMsg(1, false, 1, tch.pos);
+    if (navigator.vibrate) navigator.vibrate(20);
+  }, LONG_MS);
+}, { passive: false });
+canvas.addEventListener("touchmove", (e) => {
+  if (!live() || !tch) return;
+  e.preventDefault();
+  if (tch.scroll) {
+    if (e.touches.length < 2) return;
+    const [a, b] = e.touches, cx = (a.clientX + b.clientX) / 2, cy = (a.clientY + b.clientY) / 2;
+    const ratio = tch.d > 0 ? dist2(a, b) / tch.d : 1;
+    const dx = cx - tch.cx, dy = cy - tch.cy;
+    tch.cx = cx; tch.cy = cy; tch.d = dist2(a, b);
+    if (zoom.s > 1 || Math.abs(ratio - 1) > 0.02) {   // pinch (or pan while zoomed): local zoom, nothing sent to the host
+      const ns = Math.max(1, Math.min(5, zoom.s * ratio));
+      zoom.tx = cx - (cx - zoom.tx) * (ns / zoom.s) + dx;
+      zoom.ty = cy - (cy - zoom.ty) * (ns / zoom.s) + dy;
+      zoom.s = ns; applyZoom();
+      return;
+    }
+    const k = Math.max(canvas.height / canvas.getBoundingClientRect().height, 1);   // screen px per CSS px
+    const c = (v) => Math.max(-32768, Math.min(32767, Math.round(v * k)));
+    sendInput(MSG.SCROLL, 4, (p) => { p.setInt16(0, c(dx)); p.setInt16(2, c(dy)); });
+    return;
+  }
+  const t = e.touches[0];
+  if (!tch.moved && Math.hypot(t.clientX - tch.x0, t.clientY - tch.y0) < TAP_SLOP) return;
+  if (tch.long) return;
+  const n = norm(t); if (!n) return;
+  if (!tch.moved) { tch.moved = true; clearTimeout(tch.timer); tch.down = true; btnMsg(0, true, 1, tch.pos); }
+  moveMsg(n);
+}, { passive: false });
+canvas.addEventListener("touchend", (e) => {
+  if (!live() || !tch) return;
+  e.preventDefault();
+  if (tch.scroll) { if (e.touches.length === 0) tch = null; return; }
+  clearTimeout(tch.timer);
+  if (!tch.moved && !tch.long) {                    // a tap
+    btnMsg(0, true, tch.clicks, tch.pos); btnMsg(0, false, tch.clicks, tch.pos);
+    lastTap = { t: performance.now(), x: tch.x0, y: tch.y0, n: tch.clicks };
+  }
+  endTouch();
+}, { passive: false });
+canvas.addEventListener("touchcancel", endTouch);
+
+// ---- On-screen keyboard: a hidden input collects text; it is typed verbatim on the host ----
+const kb = $("kb");
+function typeText(t) {
+  if (!live()) return;
+  const bytes = enc.encode(t);
+  for (let i = 0; i < bytes.length;) {              // chunk on code point boundaries, max 64 bytes
+    let j = Math.min(i + 64, bytes.length);
+    while (j < bytes.length && (bytes[j] & 0xc0) === 0x80) j--;
+    ws.send(frame(MSG.TEXT, bytes.subarray(i, j))); i = j;
+  }
+}
+function tapKey(vk) { for (const d of [1, 0]) sendInput(MSG.KEY, 3, (p) => { p.setUint8(0, d); p.setUint16(1, vk); }); }
+$("bkb").addEventListener("click", () => { document.activeElement === kb ? kb.blur() : kb.focus(); });
+kb.addEventListener("beforeinput", (e) => {
+  if (e.isComposing) return;
+  if (e.inputType === "deleteContentBackward") { e.preventDefault(); tapKey(51); }
+  else if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); tapKey(36); }
+  else if (e.inputType === "insertText" && e.data) { e.preventDefault(); typeText(e.data); }
+});
+kb.addEventListener("compositionend", (e) => { if (e.data) typeText(e.data); kb.value = ""; });
+kb.addEventListener("keydown", (e) => {             // hardware/special keys on the soft keyboard (arrows, tab, esc)
+  const vk = { Tab: 48, Escape: 53, ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126 }[e.key];
+  if (vk !== undefined) { e.preventDefault(); tapKey(vk); }
+});
 
 const heldKeys = new Set();
 function key(e, down) {
