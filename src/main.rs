@@ -1,5 +1,7 @@
+mod audio;
 mod auth;
 mod capture;
+mod clipboard;
 mod encode;
 mod input;
 mod protocol;

@@ -15,6 +15,7 @@ use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::*;
 use tokio::sync::mpsc::Sender;
 
+use crate::audio::{AudioEncoder, AudioPacket};
 use crate::encode::{EncodedFrame, Encoder};
 
 /// H.264 hardware encoders top out around 4096 px wide.
@@ -36,6 +37,7 @@ unsafe impl Send for Capture {}
 
 pub struct Ivars {
     encoder: std::sync::Arc<Encoder>,
+    audio: Option<AudioEncoder>,
 }
 
 define_class!(
@@ -49,6 +51,12 @@ define_class!(
     unsafe impl SCStreamOutput for Output {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn did_output(&self, _stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+            if kind == SCStreamOutputType::Audio {
+                if let Some(a) = &self.ivars().audio {
+                    a.push(sample);
+                }
+                return;
+            }
             if kind != SCStreamOutputType::Screen {
                 return;
             }
@@ -68,7 +76,7 @@ fn wait<T>(rx: mpsc::Receiver<T>, what: &str) -> Result<T> {
 }
 
 /// Starts capturing the main display. Blocks briefly; call from `spawn_blocking`.
-pub fn start(tx: Sender<EncodedFrame>) -> Result<Capture> {
+pub fn start(tx: Sender<EncodedFrame>, atx: Sender<AudioPacket>) -> Result<Capture> {
     // 1. Find the main display (fails if Screen Recording is not permitted).
     let (ctx_tx, ctx_rx) = mpsc::channel();
     let handler = RcBlock::new(move |content: *mut SCShareableContent, err: *mut NSError| {
@@ -115,9 +123,20 @@ pub fn start(tx: Sender<EncodedFrame>) -> Result<Capture> {
         cfg.setPixelFormat(PIXEL_FORMAT_420V);
         cfg.setShowsCursor(true);
         cfg.setQueueDepth(5);
+        cfg.setCapturesAudio(true);
+        cfg.setSampleRate(crate::audio::SAMPLE_RATE as isize);
+        cfg.setChannelCount(crate::audio::CHANNELS as isize);
+        cfg.setExcludesCurrentProcessAudio(true);
     }
+    let audio = match AudioEncoder::new(atx) {
+        Ok(a) => Some(a),
+        Err(e) => {
+            tracing::warn!("audio disabled: {e}");
+            None
+        }
+    };
     let out: Retained<Output> = {
-        let this = Output::alloc().set_ivars(Ivars { encoder: encoder.clone() });
+        let this = Output::alloc().set_ivars(Ivars { encoder: encoder.clone(), audio });
         unsafe { msg_send![super(this), init] }
     };
     let stream = unsafe { SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &cfg, None) };
@@ -130,6 +149,18 @@ pub fn start(tx: Sender<EncodedFrame>) -> Result<Capture> {
                 Some(&queue),
             )
             .map_err(|e| anyhow!("addStreamOutput: {}", e.localizedDescription()))?;
+    }
+    if out.ivars().audio.is_some() {
+        let aq = DispatchQueue::new("macviewer.audio", None);
+        unsafe {
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*out),
+                    SCStreamOutputType::Audio,
+                    Some(&aq),
+                )
+                .map_err(|e| anyhow!("addStreamOutput(audio): {}", e.localizedDescription()))?;
+        }
     }
     let (st_tx, st_rx) = mpsc::channel();
     let done = RcBlock::new(move |err: *mut NSError| {

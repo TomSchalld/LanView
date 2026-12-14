@@ -100,6 +100,16 @@ impl Injector {
                 let ev = CGEvent::new_scroll_wheel_event2(Some(&self.source), CGScrollEventUnit::Pixel, 2, dy as i32, dx as i32, 0);
                 self.post(ev);
             }
+            InputEvent::Text(t) => {
+                let u: Vec<u16> = t.encode_utf16().collect();
+                for down in [true, false] {
+                    let ev = CGEvent::new_keyboard_event(Some(&self.source), 0, down);
+                    if let Some(e) = &ev {
+                        unsafe { CGEvent::keyboard_set_unicode_string(Some(e), u.len() as _, u.as_ptr()) };
+                    }
+                    self.post(ev);
+                }
+            }
             InputEvent::Key { down, vk } => {
                 if vk == 57 || vk > 0x7f { return; } // caps lock toggling not supported yet; vk range is 0..=0x7f
                 if down { self.keys.insert(vk); } else { self.keys.remove(&vk); }

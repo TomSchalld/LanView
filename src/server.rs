@@ -143,7 +143,8 @@ async fn session(mut sock: WebSocket, s: AppState) {
 
     // 3. Start capture for the lifetime of this viewer and pump frames out.
     let (ftx, mut frx) = tokio::sync::mpsc::channel(8);
-    let cap = match tokio::task::spawn_blocking(move || crate::capture::start(ftx)).await {
+    let (atx, mut arx) = tokio::sync::mpsc::channel::<crate::audio::AudioPacket>(32);
+    let cap = match tokio::task::spawn_blocking(move || crate::capture::start(ftx, atx)).await {
         Ok(Ok(c)) => c,
         Ok(Err(e)) => {
             tracing::error!("capture: {e:#}");
@@ -161,6 +162,11 @@ async fn session(mut sock: WebSocket, s: AppState) {
         None
     };
     let mut last_codec = String::new();
+    let mut audio_open = true;
+    let mut clip = crate::clipboard::Clipboard::new();
+    let mut clip_tick = tokio::time::interval(std::time::Duration::from_millis(250));
+    clip_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut audio_cfg_sent = false;
     let idle = tokio::time::sleep(IDLE_TIMEOUT);
     tokio::pin!(idle);
     loop {
@@ -184,12 +190,38 @@ async fn session(mut sock: WebSocket, s: AppState) {
                 m.extend_from_slice(&f.data);
                 if sock.send(Message::Binary(m.into())).await.is_err() { break; }
             }
+            _ = clip_tick.tick() => {
+                if let Some(t) = clip.poll() {
+                    if sock.send(Message::Binary(frame(MSG_CLIPBOARD, t.as_bytes()).into())).await.is_err() { break; }
+                }
+            }
+            a = arx.recv(), if audio_open => {
+                let Some(a) = a else { audio_open = false; continue };
+                if !audio_cfg_sent {
+                    let cfg = serde_json::json!({
+                        "codec": "mp4a.40.2",
+                        "sampleRate": crate::audio::SAMPLE_RATE,
+                        "channels": crate::audio::CHANNELS,
+                        "description": crate::audio::AUDIO_SPECIFIC_CONFIG.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                    });
+                    if sock.send(Message::Binary(frame(MSG_AUDIO_CONFIG, cfg.to_string().as_bytes()).into())).await.is_err() { break; }
+                    audio_cfg_sent = true;
+                }
+                let mut m = Vec::with_capacity(9 + a.data.len());
+                m.push(MSG_AUDIO_FRAME);
+                m.extend_from_slice(&a.pts_us.to_be_bytes());
+                m.extend_from_slice(&a.data);
+                if sock.send(Message::Binary(m.into())).await.is_err() { break; }
+            }
             msg = sock.recv() => {
                 idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
                 match msg {
                     Some(Ok(Message::Binary(b))) => match b.first() {
                         Some(&MSG_PING) => { if sock.send(Message::Binary(b)).await.is_err() { break; } }
                         Some(&MSG_KEYFRAME_REQ) => cap.encoder.request_keyframe(),
+                        Some(&MSG_CLIPBOARD) => {
+                            if let Ok(t) = std::str::from_utf8(&b[1..]) { clip.set(t); }
+                        }
                         _ => {
                             if let (Some(inj), Some(ev)) = (injector.as_mut(), parse_input(&b)) {
                                 inj.handle(ev);
