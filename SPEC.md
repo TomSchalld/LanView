@@ -153,7 +153,7 @@ unlocks sound. If the host's audio encoder fails to start, video still works and
 
 ## To verify later
 
-Implemented but not yet tested on real hardware:
+Verified by the user: keyboard input and audio transfer. Implemented but not yet tested on real hardware:
 - M3: mouse and keyboard injection (needs Accessibility permission), the single-controller limit, `--port`.
 - M4 audio: host capture, AAC encode, and playback in the viewer (also check A/V sync and the first-gesture unlock).
 - M4 clipboard: both directions, especially from a mobile browser (taps, permission prompts, input lag). Plan: add "Paste to host" and "Copy from host" buttons in M5.

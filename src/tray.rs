@@ -24,6 +24,8 @@ unsafe extern "C" {
 }
 
 const HELP_HTML: &str = include_str!("help.html");
+const LICENSE_TXT: &str = include_str!("../LICENSE");
+const NOTICES_TXT: &str = include_str!("../THIRD-PARTY-NOTICES.txt");
 const SETTINGS_ACCESSIBILITY: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const SETTINGS_SCREEN: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
@@ -48,6 +50,7 @@ pub fn run(auth: Arc<Auth>, ctl: Arc<Controller>, data_dir: PathBuf, has_ca: boo
     let m_scr = MenuItem::new("Screen Recording", true, None);
     let m_dir = MenuItem::new("Open data folder", has_ca, None);
     let m_help = MenuItem::new("Help", true, None);
+    let m_lic = MenuItem::new("Open-source licenses", true, None);
     let about = PredefinedMenuItem::about(
         Some("About LanView"),
         Some(AboutMetadata {
@@ -73,13 +76,14 @@ pub fn run(auth: Arc<Auth>, ctl: Arc<Controller>, data_dir: PathBuf, has_ca: boo
         &PredefinedMenuItem::separator(),
         &m_dir,
         &m_help,
+        &m_lic,
         &about,
         &PredefinedMenuItem::separator(),
         &m_quit,
     ])
     .expect("menu");
 
-    let (id_pause, id_port) = (m_pause.id().clone(), m_port.id().clone());
+    let (id_pause, id_port, id_lic) = (m_pause.id().clone(), m_port.id().clone(), m_lic.id().clone());
     let (id_copy, id_new, id_acc, id_scr, id_dir, id_help, id_quit) =
         (m_copy.id().clone(), m_new.id().clone(), m_acc.id().clone(), m_scr.id().clone(), m_dir.id().clone(), m_help.id().clone(), m_quit.id().clone());
 
@@ -162,6 +166,13 @@ pub fn run(auth: Arc<Auth>, ctl: Arc<Controller>, data_dir: PathBuf, has_ca: boo
                 open(SETTINGS_SCREEN);
             } else if ev.id == id_dir {
                 open(&data_dir.to_string_lossy());
+            } else if ev.id == id_lic {
+                // LanView's own licence followed by the bundled third-party notices, as one text file.
+                let f = data_dir.join("licenses.txt");
+                let text = format!("{LICENSE_TXT}\n\n{}\n\n{NOTICES_TXT}", "=".repeat(78));
+                if std::fs::create_dir_all(&data_dir).is_ok() && std::fs::write(&f, text).is_ok() {
+                    open(&f.to_string_lossy());
+                }
             } else if ev.id == id_help {
                 // Written to the user's own data dir (not a shared temp path), then opened in the browser.
                 let f = data_dir.join("help.html");

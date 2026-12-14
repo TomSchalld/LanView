@@ -10,8 +10,8 @@ LanView runs on the Mac you want to reach (the **host**) as a small menu-bar app
 device on the same LAN (a Mac, PC, phone or tablet) you open a web page, enter a PIN, and see
 and control the host's screen. There is nothing to install on the viewer.
 
-> **Status: early.** The secure connection, PIN pairing and video are tested. Mouse and keyboard
-> control, clipboard, audio and touch input are implemented but not yet verified on real devices.
+> **Status: early.** The secure connection, PIN pairing, video, audio and mouse/keyboard control
+> are tested. Clipboard and touch input are implemented but not yet verified on real devices.
 > See [Status](#status).
 
 ## Features
@@ -88,8 +88,8 @@ writes `dist/LanView-<version>.zip`.
 | --- | --- |
 | TLS, viewer page, PIN pairing | Working, verified |
 | Video capture, encode and decode | Working, verified |
-| Mouse and keyboard input | Implemented, awaiting device testing |
-| Clipboard and audio | Implemented, awaiting device testing |
+| Mouse and keyboard input, audio | Working, verified |
+| Clipboard | Implemented, awaiting device testing |
 | Menu-bar UI, permissions, config, touch input | Implemented, partly verified |
 | Let's Encrypt (ACME, DNS-01 with deSEC), mDNS, adaptive quality | Planned |
 | Other DNS providers (Cloudflare, Google, AWS, Azure) | Planned |
