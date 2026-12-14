@@ -34,6 +34,10 @@ and control the host's screen. There is nothing to install on the viewer.
 
 The menu's **Help** item opens a longer guide.
 
+## Languages
+
+The viewer and the Help page follow the browser language; the menu bar follows the macOS language (override with `LANVIEW_LANG=de`, or `?lang=de` in the viewer URL). Supported: English, 简体中文, हिन्दी, Español, Français, العربية (right-to-left), Português, Українська, 日本語, Deutsch, Čeština. Translations were machine-written and need native review; corrections are welcome.
+
 ## Build
 
 Requirements: macOS 13 or newer, a current stable [Rust](https://rustup.rs) toolchain, Xcode command-line tools.
