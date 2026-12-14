@@ -1,6 +1,7 @@
 use std::{
     net::SocketAddr,
     sync::{
+        Mutex,
         atomic::{AtomicBool, Ordering},
         Arc,
     },
@@ -34,21 +35,110 @@ struct AppState {
     busy: Arc<AtomicBool>, // single controller at a time
 }
 
-pub async fn run(addr: SocketAddr, tls: TlsMaterial, auth: Arc<Auth>) -> anyhow::Result<()> {
-    let config = RustlsConfig::from_pem(tls.cert_pem, tls.key_pem).await?;
-    let state = AppState {
-        auth,
-        ca_pem: tls.ca_pem.map(Arc::new),
-        busy: Arc::new(AtomicBool::new(false)),
-    };
-    let app = Router::new()
-        .route("/", get(index))
-        .route("/ca.pem", get(ca))
-        .route("/ws", get(ws))
-        .with_state(state);
-    tracing::info!("listening on https://{addr}");
-    axum_server::bind_rustls(addr, config).serve(app.into_make_service()).await?;
-    Ok(())
+/// Owns the listener so it can be paused, resumed and moved to another port while the app runs.
+pub struct Controller {
+    rt: tokio::runtime::Handle,
+    tls: TlsMaterial,
+    auth: Arc<Auth>,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    /// `Some` while listening.
+    running: Option<(axum_server::Handle<SocketAddr>, SocketAddr)>,
+    /// Set when the listener ended on its own (not because we stopped it).
+    error: Option<String>,
+    addr: SocketAddr,
+    /// Bumped on every start so a finished listener can tell whether it is still the current one.
+    generation: u64,
+}
+
+impl Controller {
+    pub fn new(rt: tokio::runtime::Handle, addr: SocketAddr, tls: TlsMaterial, auth: Arc<Auth>) -> Arc<Self> {
+        Arc::new(Self { rt, tls, auth, inner: Mutex::new(Inner { running: None, error: None, addr, generation: 0 }) })
+    }
+
+    /// Port we are listening on, or `None` while paused or stopped.
+    pub fn listening_port(&self) -> Option<u16> {
+        self.inner.lock().unwrap().running.as_ref().map(|(_, a)| a.port())
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.inner.lock().unwrap().error.clone()
+    }
+
+    /// Start listening on the configured address. Fails (and stays stopped) if it cannot bind.
+    pub fn resume(self: &Arc<Self>) -> anyhow::Result<()> {
+        let addr = self.inner.lock().unwrap().addr;
+        self.switch(addr)
+    }
+
+    /// Stop listening and drop all connections, including any active session.
+    pub fn pause(&self) {
+        let mut i = self.inner.lock().unwrap();
+        if let Some((h, _)) = i.running.take() {
+            h.shutdown();
+        }
+    }
+
+    /// Move to another port. The new port is bound first, so on failure the old listener keeps running.
+    pub fn set_port(self: &Arc<Self>, port: u16) -> anyhow::Result<()> {
+        let mut addr = self.inner.lock().unwrap().addr;
+        addr.set_port(port);
+        self.switch(addr)
+    }
+
+    fn switch(self: &Arc<Self>, addr: SocketAddr) -> anyhow::Result<()> {
+        use anyhow::Context;
+        let mut i = self.inner.lock().unwrap();
+        // Releasing our own old listener first lets "resume" and "same port" work; for a different
+        // port we keep the old one until the new one is bound.
+        let same_port = i.running.as_ref().is_some_and(|(_, a)| a.port() == addr.port());
+        if same_port {
+            return Ok(());
+        }
+        let listener = std::net::TcpListener::bind(addr).with_context(|| format!("cannot listen on port {}", addr.port()))?;
+        listener.set_nonblocking(true)?;
+        let config = self
+            .rt
+            .block_on(RustlsConfig::from_pem(self.tls.cert_pem.clone(), self.tls.key_pem.clone()))?;
+        let _guard = self.rt.enter(); // registering the socket needs a reactor
+        let server = axum_server::from_tcp_rustls(listener, config)?;
+        if let Some((h, _)) = i.running.take() {
+            h.shutdown();
+        }
+        let state = AppState {
+            auth: self.auth.clone(),
+            ca_pem: self.tls.ca_pem.clone().map(Arc::new),
+            busy: Arc::new(AtomicBool::new(false)),
+        };
+        let app = Router::new()
+            .route("/", get(index))
+            .route("/ca.pem", get(ca))
+            .route("/ws", get(ws))
+            .with_state(state);
+        let handle = axum_server::Handle::new();
+        i.running = Some((handle.clone(), addr));
+        i.addr = addr;
+        i.error = None;
+        i.generation += 1;
+        let generation = i.generation;
+        tracing::info!("listening on https://{addr}");
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let r = server.handle(handle.clone()).serve(app.into_make_service()).await;
+            let mut i = this.inner.lock().unwrap();
+            // Only report if this listener is still the current one (not replaced or paused).
+            if i.generation == generation && i.running.is_some() {
+                i.running = None;
+                i.error = Some(match r {
+                    Ok(()) => "listener ended".into(),
+                    Err(e) => e.to_string(),
+                });
+            }
+        });
+        Ok(())
+    }
 }
 
 async fn index() -> Response {
@@ -238,4 +328,38 @@ async fn session(mut sock: WebSocket, s: AppState) {
     drop(injector); // releases held keys/buttons
     drop(cap);
     tracing::info!("viewer disconnected");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctl(port: u16) -> (tokio::runtime::Runtime, Arc<Controller>) {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let tls = crate::tls::local_ca(&std::env::temp_dir().join(format!("lanview-test-{}", std::process::id())), &[]).unwrap();
+        let c = Controller::new(rt.handle().clone(), ([127, 0, 0, 1], port).into(), tls, Arc::new(Auth::new(Duration::from_secs(60))));
+        (rt, c)
+    }
+
+    #[test]
+    fn pause_resume_and_port_change() {
+        let (_rt, c) = ctl(19443);
+        assert!(c.listening_port().is_none());
+        c.resume().unwrap();
+        assert_eq!(c.listening_port(), Some(19443));
+        assert!(std::net::TcpStream::connect(("127.0.0.1", 19443)).is_ok());
+        // Busy target port: old listener must keep running.
+        let _blocker = std::net::TcpListener::bind(("127.0.0.1", 19444)).unwrap();
+        assert!(c.set_port(19444).is_err());
+        assert_eq!(c.listening_port(), Some(19443));
+        c.set_port(19445).unwrap();
+        assert_eq!(c.listening_port(), Some(19445));
+        c.pause();
+        assert!(c.listening_port().is_none());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(std::net::TcpStream::connect(("127.0.0.1", 19445)).is_err());
+        c.resume().unwrap();
+        assert_eq!(c.listening_port(), Some(19445));
+        assert!(c.error().is_none());
+    }
 }

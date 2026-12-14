@@ -90,29 +90,25 @@ fn main() -> anyhow::Result<()> {
     let auth = Arc::new(auth::Auth::new(Duration::from_secs(pin_ttl)).with_token_ttl(Duration::from_secs(token_ttl)));
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
 
+    let ctl = server::Controller::new(rt.handle().clone(), bind, tls, auth.clone());
+
     if args.headless {
         let (pin, _) = auth.current_pin();
         println!("Pairing PIN: {pin}  (valid {pin_ttl}s, single use)");
+        ctl.resume()?;
         return rt.block_on(async {
-            tokio::select! {
-                r = server::run(bind, tls, auth) => r,
-                _ = tokio::signal::ctrl_c() => Ok(()),
-            }
+            tokio::signal::ctrl_c().await?;
+            Ok(())
         });
     }
 
-    // Menu-bar mode: tao needs the main thread, so the server runs on a background thread.
-    let status: tray::ServerStatus = Default::default();
-    let (st, a) = (status.clone(), auth.clone());
-    std::thread::spawn(move || {
-        let r = rt.block_on(server::run(bind, tls, a));
-        let msg = match r {
-            Ok(()) => "stopped".to_string(),
-            Err(e) => format!("{e:#}"),
-        };
-        tracing::error!("server stopped: {msg}");
-        *st.lock().unwrap() = Some(msg);
-    });
+    // Menu-bar mode: tao needs the main thread; the runtime's worker threads serve connections.
+    // A failed first bind is shown in the menu rather than aborting.
+    if let Err(e) = ctl.resume() {
+        tracing::error!("{e:#}");
+    }
+    // The port is fixed by the command line when --port/--bind was given.
+    let port_locked = args.port.is_some() || args.bind.is_some();
     // The data dir only holds the CA when we generated it.
-    tray::run(auth, bind.port(), dir, !imported, status)
+    tray::run(auth, ctl, dir, !imported, port_locked, rt)
 }

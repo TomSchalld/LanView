@@ -61,7 +61,7 @@ target/release/lanview --headless --port 8443
 | `--token-ttl <SECS>` | Reconnect window after the viewer leaves (default 1800) |
 | `--data-dir <DIR>` | Where the CA and config live (default `~/Library/Application Support/lanview`) |
 
-The same port and lifetimes can be set in `config.json` in the data folder; command-line options win.
+The same port and lifetimes can be set in `config.json` in the data folder; command-line options win. In the menu-bar app, **Pause sharing** closes the listening port (and ends any session) until resumed, and **Change port…** rebinds to a new port and saves it to `config.json`.
 
 ### Signing and notarizing a release
 

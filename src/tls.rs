@@ -20,6 +20,7 @@ use rcgen::{
 };
 
 /// PEM material ready to hand to rustls.
+#[derive(Clone)]
 pub struct TlsMaterial {
     pub cert_pem: Vec<u8>,
     pub key_pem: Vec<u8>,

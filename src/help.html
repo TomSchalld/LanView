@@ -13,7 +13,7 @@ code,kbd{background:#8882;padding:.1em .35em;border-radius:4px;font-size:.9em}
 
 <h2>Connect</h2>
 <ol>
-<li>On the viewer device, open <code>https://&lt;this-mac&gt;.local:8443/</code> (or the Mac's IP address). The port is shown in the menu and can be changed with <code>--port</code> or in <code>config.json</code>.</li>
+<li>On the viewer device, open <code>https://&lt;this-mac&gt;.local:8443/</code> (or the Mac's IP address). The port is shown in the menu. Change it with <b>Change port…</b> in the menu (saved to <code>config.json</code>), or with <code>--port</code>, which takes precedence. <b>Pause sharing</b> closes the port and disconnects any viewer until you resume.</li>
 <li>Enter the 6-digit <b>Pairing PIN</b> from the LanView menu-bar menu. A PIN works once and expires after a few minutes.</li>
 <li>After pairing, the viewer reconnects by itself for 30 minutes without a PIN.</li>
 </ol>
@@ -38,7 +38,7 @@ code,kbd{background:#8882;padding:.1em .35em;border-radius:4px;font-size:.9em}
 
 <h2>Troubleshooting</h2>
 <ul>
-<li><b>"Address already in use"</b>: another program uses the port. Pick another with <code>--port</code>, or <code>"port"</code> in <code>config.json</code> (in the data folder).</li>
+<li><b>"Address already in use"</b>: another program uses the port. Pick another with <b>Change port…</b> in the menu.</li>
 <li><b>Black screen</b>: Screen Recording is not granted, or LanView was not restarted after granting it.</li>
 <li><b>Clicks do nothing</b>: Accessibility is not granted.</li>
 <li><b>Busy</b>: only one viewer can control the Mac at a time.</li>

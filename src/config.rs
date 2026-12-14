@@ -7,13 +7,16 @@
 use std::path::Path;
 
 use anyhow::Context;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, Default, Debug)]
+#[derive(Serialize, Deserialize, Default, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pin_ttl: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub token_ttl: Option<u64>,
 }
 
@@ -26,6 +29,17 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
+    }
+}
+
+impl Config {
+    /// Store the port in config.json, keeping the other settings.
+    pub fn save_port(dir: &Path, port: u16) -> anyhow::Result<()> {
+        let mut cfg = Self::load(dir)?;
+        cfg.port = Some(port);
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join("config.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&cfg)? + "\n").with_context(|| format!("writing {}", path.display()))
     }
 }
 
