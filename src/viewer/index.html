@@ -32,16 +32,16 @@ body.live #bar{display:flex}
 <main>
   <h1>LanView</h1>
   <form id="f" autocomplete="off">
-    <label for="pin" hidden>Pairing PIN</label>
-    <input id="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="••••••" autofocus>
-    <button id="go">Connect</button>
+    <label for="pin" hidden data-i18n="pin">Pairing PIN</label>
+    <input id="pin" dir="ltr" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="••••••" autofocus>
+    <button id="go" data-i18n="connect">Connect</button>
   </form>
   <div id="status" role="status"></div>
   <small id="caps"></small>
 </main>
 <canvas id="screen" tabindex="0"></canvas>
-<div id="bar"><span id="rtt"></span><button id="bkb" type="button">Keyboard</button><button id="bpaste" type="button">Paste to host</button><button id="bcopy" type="button">Copy from host</button></div>
-<input id="kb" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input">
+<div id="bar"><span id="rtt" style="direction:ltr"></span><button id="bkb" type="button" data-i18n="kbd">Keyboard</button><button id="bpaste" type="button" data-i18n="paste">Paste to host</button><button id="bcopy" type="button" data-i18n="copy">Copy from host</button></div>
+<input id="kb" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-i18n-aria="kbd_aria" aria-label="Keyboard input">
 <div id="toast" role="alert"></div>
 <script>
 "use strict";
@@ -54,10 +54,105 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch {} },
 };
 
+// ---- Translations (machine-written; native-speaker review welcome). English is the fallback. ----
+const I18N = {
+  en: { connect:"Connect", reconnect:"Reconnect now", pin:"Pairing PIN", kbd:"Keyboard", paste:"Paste to host", copy:"Copy from host", kbd_aria:"Keyboard input",
+    video:"video", audio:"audio", caps:"This browser lacks WebCodecs ({0}). Streaming will not work here; try a current Safari, Firefox or Chromium browser.",
+    dec_err:"Decoder error: {0}", connecting:"Connecting…", connected:"Connected", rtt:"Connected, RTT {0} ms", disc:"Disconnected", retry:"{0}, reconnecting…",
+    no_video:"This browser cannot decode video (no WebCodecs)", failed:"Connection failed. Is the host's certificate trusted?", enter_pin:"Enter the 6-digit PIN shown on the host",
+    big:"Clipboard too large to sync (limit 1 MB)", pasted:"Pasted to host clipboard", empty:"Clipboard is empty", blocked:"Browser blocked clipboard access", copied:"Copied host clipboard", hempty:"Host clipboard is empty",
+    bad_hello:"Invalid request from the viewer", bad_version:"Unsupported protocol version", auth:"Authentication failed", busy:"Another viewer is already connected", capfail:"Screen capture failed: {0}",
+    noinput:"Remote input disabled: grant Accessibility permission to the host app (System Settings > Privacy & Security > Accessibility), then reconnect." },
+  zh: { connect:"连接", reconnect:"立即重新连接", pin:"配对 PIN 码", kbd:"键盘", paste:"粘贴到主机", copy:"从主机复制", kbd_aria:"键盘输入",
+    video:"视频", audio:"音频", caps:"此浏览器不支持 WebCodecs（{0}），无法进行串流。请使用最新版的 Safari、Firefox 或 Chromium 浏览器。",
+    dec_err:"解码器错误：{0}", connecting:"正在连接…", connected:"已连接", rtt:"已连接，往返延迟 {0} 毫秒", disc:"已断开连接", retry:"{0}，正在重新连接…",
+    no_video:"此浏览器无法解码视频（不支持 WebCodecs）", failed:"连接失败。主机的证书是否已被信任？", enter_pin:"请输入主机上显示的 6 位 PIN 码",
+    big:"剪贴板内容过大，无法同步（上限 1 MB）", pasted:"已粘贴到主机剪贴板", empty:"剪贴板为空", blocked:"浏览器阻止了剪贴板访问", copied:"已复制主机剪贴板", hempty:"主机剪贴板为空",
+    bad_hello:"来自查看器的请求无效", bad_version:"不支持的协议版本", auth:"身份验证失败", busy:"已有另一个查看器连接", capfail:"屏幕捕获失败：{0}",
+    noinput:"远程输入已禁用：请在“系统设置 > 隐私与安全性 > 辅助功能”中授予主机应用权限，然后重新连接。" },
+  hi: { connect:"कनेक्ट करें", reconnect:"अभी फिर से कनेक्ट करें", pin:"पेयरिंग पिन", kbd:"कीबोर्ड", paste:"होस्ट में पेस्ट करें", copy:"होस्ट से कॉपी करें", kbd_aria:"कीबोर्ड इनपुट",
+    video:"वीडियो", audio:"ऑडियो", caps:"इस ब्राउज़र में WebCodecs ({0}) उपलब्ध नहीं है। यहाँ स्ट्रीमिंग काम नहीं करेगी; Safari, Firefox या Chromium का नया संस्करण आज़माएँ।",
+    dec_err:"डिकोडर त्रुटि: {0}", connecting:"कनेक्ट हो रहा है…", connected:"कनेक्ट हो गया", rtt:"कनेक्ट हो गया, RTT {0} ms", disc:"कनेक्शन टूट गया", retry:"{0}, फिर से कनेक्ट हो रहा है…",
+    no_video:"यह ब्राउज़र वीडियो डिकोड नहीं कर सकता (WebCodecs नहीं है)", failed:"कनेक्शन विफल रहा। क्या होस्ट का प्रमाणपत्र विश्वसनीय है?", enter_pin:"होस्ट पर दिखाया गया 6 अंकों का पिन दर्ज करें",
+    big:"क्लिपबोर्ड सिंक करने के लिए बहुत बड़ा है (सीमा 1 MB)", pasted:"होस्ट क्लिपबोर्ड में पेस्ट किया गया", empty:"क्लिपबोर्ड खाली है", blocked:"ब्राउज़र ने क्लिपबोर्ड एक्सेस रोक दिया", copied:"होस्ट क्लिपबोर्ड कॉपी किया गया", hempty:"होस्ट क्लिपबोर्ड खाली है",
+    bad_hello:"व्यूअर से अमान्य अनुरोध", bad_version:"असमर्थित प्रोटोकॉल संस्करण", auth:"प्रमाणीकरण विफल रहा", busy:"एक और व्यूअर पहले से कनेक्टेड है", capfail:"स्क्रीन कैप्चर विफल रहा: {0}",
+    noinput:"रिमोट इनपुट बंद है: होस्ट ऐप को एक्सेसिबिलिटी अनुमति दें (सिस्टम सेटिंग्ज़ > गोपनीयता और सुरक्षा > एक्सेसिबिलिटी), फिर दोबारा कनेक्ट करें।" },
+  es: { connect:"Conectar", reconnect:"Reconectar ahora", pin:"PIN de emparejamiento", kbd:"Teclado", paste:"Pegar en el host", copy:"Copiar del host", kbd_aria:"Entrada de teclado",
+    video:"vídeo", audio:"audio", caps:"Este navegador no admite WebCodecs ({0}). La transmisión no funcionará aquí; prueba una versión actual de Safari, Firefox o Chromium.",
+    dec_err:"Error del decodificador: {0}", connecting:"Conectando…", connected:"Conectado", rtt:"Conectado, RTT {0} ms", disc:"Desconectado", retry:"{0}, reconectando…",
+    no_video:"Este navegador no puede decodificar vídeo (sin WebCodecs)", failed:"Error de conexión. ¿Es de confianza el certificado del host?", enter_pin:"Introduce el PIN de 6 dígitos que se muestra en el host",
+    big:"El portapapeles es demasiado grande para sincronizar (límite de 1 MB)", pasted:"Pegado en el portapapeles del host", empty:"El portapapeles está vacío", blocked:"El navegador bloqueó el acceso al portapapeles", copied:"Portapapeles del host copiado", hempty:"El portapapeles del host está vacío",
+    bad_hello:"Solicitud no válida del visor", bad_version:"Versión de protocolo no compatible", auth:"Error de autenticación", busy:"Ya hay otro visor conectado", capfail:"Error de captura de pantalla: {0}",
+    noinput:"Entrada remota desactivada: concede el permiso de Accesibilidad a la app del host (Ajustes del Sistema > Privacidad y seguridad > Accesibilidad) y vuelve a conectar." },
+  fr: { connect:"Se connecter", reconnect:"Se reconnecter", pin:"Code PIN d’appairage", kbd:"Clavier", paste:"Coller sur l’hôte", copy:"Copier depuis l’hôte", kbd_aria:"Saisie au clavier",
+    video:"vidéo", audio:"audio", caps:"Ce navigateur ne prend pas en charge WebCodecs ({0}). La diffusion ne fonctionnera pas ; essayez une version récente de Safari, Firefox ou Chromium.",
+    dec_err:"Erreur du décodeur : {0}", connecting:"Connexion…", connected:"Connecté", rtt:"Connecté, RTT {0} ms", disc:"Déconnecté", retry:"{0}, reconnexion…",
+    no_video:"Ce navigateur ne peut pas décoder la vidéo (WebCodecs absent)", failed:"Échec de la connexion. Le certificat de l’hôte est-il approuvé ?", enter_pin:"Saisissez le code PIN à 6 chiffres affiché sur l’hôte",
+    big:"Presse-papiers trop volumineux pour la synchronisation (limite : 1 Mo)", pasted:"Collé dans le presse-papiers de l’hôte", empty:"Le presse-papiers est vide", blocked:"Le navigateur a bloqué l’accès au presse-papiers", copied:"Presse-papiers de l’hôte copié", hempty:"Le presse-papiers de l’hôte est vide",
+    bad_hello:"Requête invalide du visualiseur", bad_version:"Version du protocole non prise en charge", auth:"Échec de l’authentification", busy:"Un autre visualiseur est déjà connecté", capfail:"Échec de la capture d’écran : {0}",
+    noinput:"Saisie à distance désactivée : accordez l’autorisation Accessibilité à l’app hôte (Réglages Système > Confidentialité et sécurité > Accessibilité), puis reconnectez-vous." },
+  ar: { connect:"اتصال", reconnect:"إعادة الاتصال الآن", pin:"رمز الاقتران PIN", kbd:"لوحة المفاتيح", paste:"لصق في المضيف", copy:"نسخ من المضيف", kbd_aria:"إدخال لوحة المفاتيح",
+    video:"الفيديو", audio:"الصوت", caps:"هذا المتصفح لا يدعم WebCodecs ({0}). لن يعمل البث هنا؛ جرّب إصدارًا حديثًا من Safari أو Firefox أو Chromium.",
+    dec_err:"خطأ في فك الترميز: {0}", connecting:"جارٍ الاتصال…", connected:"متصل", rtt:"متصل، زمن الاستجابة {0} مللي ثانية", disc:"تم قطع الاتصال", retry:"{0}، جارٍ إعادة الاتصال…",
+    no_video:"لا يستطيع هذا المتصفح فك ترميز الفيديو (WebCodecs غير متوفر)", failed:"فشل الاتصال. هل شهادة المضيف موثوقة؟", enter_pin:"أدخل رمز PIN المكوّن من 6 أرقام المعروض على المضيف",
+    big:"الحافظة كبيرة جدًا للمزامنة (الحد الأقصى 1 ميغابايت)", pasted:"تم اللصق في حافظة المضيف", empty:"الحافظة فارغة", blocked:"حجب المتصفح الوصول إلى الحافظة", copied:"تم نسخ حافظة المضيف", hempty:"حافظة المضيف فارغة",
+    bad_hello:"طلب غير صالح من العارض", bad_version:"إصدار البروتوكول غير مدعوم", auth:"فشلت المصادقة", busy:"هناك عارض آخر متصل بالفعل", capfail:"فشل التقاط الشاشة: {0}",
+    noinput:"الإدخال عن بُعد معطّل: امنح تطبيق المضيف إذن تسهيلات الاستخدام (إعدادات النظام > الخصوصية والأمان > تسهيلات الاستخدام) ثم أعد الاتصال." },
+  pt: { connect:"Conectar", reconnect:"Reconectar agora", pin:"PIN de emparelhamento", kbd:"Teclado", paste:"Colar no host", copy:"Copiar do host", kbd_aria:"Entrada do teclado",
+    video:"vídeo", audio:"áudio", caps:"Este navegador não tem WebCodecs ({0}). A transmissão não funcionará aqui; tente uma versão atual do Safari, Firefox ou Chromium.",
+    dec_err:"Erro do decodificador: {0}", connecting:"Conectando…", connected:"Conectado", rtt:"Conectado, RTT {0} ms", disc:"Desconectado", retry:"{0}, reconectando…",
+    no_video:"Este navegador não consegue decodificar vídeo (sem WebCodecs)", failed:"Falha na conexão. O certificado do host é confiável?", enter_pin:"Digite o PIN de 6 dígitos exibido no host",
+    big:"Área de transferência grande demais para sincronizar (limite de 1 MB)", pasted:"Colado na área de transferência do host", empty:"A área de transferência está vazia", blocked:"O navegador bloqueou o acesso à área de transferência", copied:"Área de transferência do host copiada", hempty:"A área de transferência do host está vazia",
+    bad_hello:"Solicitação inválida do visualizador", bad_version:"Versão do protocolo não suportada", auth:"Falha na autenticação", busy:"Outro visualizador já está conectado", capfail:"Falha na captura de tela: {0}",
+    noinput:"Entrada remota desativada: conceda a permissão de Acessibilidade ao app do host (Ajustes do Sistema > Privacidade e Segurança > Acessibilidade) e reconecte." },
+  uk: { connect:"Підключитися", reconnect:"Підключитися знову", pin:"PIN-код для з’єднання", kbd:"Клавіатура", paste:"Вставити на хост", copy:"Скопіювати з хоста", kbd_aria:"Введення з клавіатури",
+    video:"відео", audio:"аудіо", caps:"Цей браузер не підтримує WebCodecs ({0}). Трансляція тут не працюватиме; спробуйте актуальну версію Safari, Firefox або Chromium.",
+    dec_err:"Помилка декодера: {0}", connecting:"Підключення…", connected:"Підключено", rtt:"Підключено, RTT {0} мс", disc:"Відключено", retry:"{0}, повторне підключення…",
+    no_video:"Цей браузер не може декодувати відео (немає WebCodecs)", failed:"Не вдалося підключитися. Чи довіряєте ви сертифікату хоста?", enter_pin:"Введіть 6-значний PIN-код, показаний на хості",
+    big:"Буфер обміну завеликий для синхронізації (ліміт 1 МБ)", pasted:"Вставлено в буфер обміну хоста", empty:"Буфер обміну порожній", blocked:"Браузер заблокував доступ до буфера обміну", copied:"Буфер обміну хоста скопійовано", hempty:"Буфер обміну хоста порожній",
+    bad_hello:"Недійсний запит від переглядача", bad_version:"Непідтримувана версія протоколу", auth:"Помилка автентифікації", busy:"Інший переглядач уже підключений", capfail:"Не вдалося захопити екран: {0}",
+    noinput:"Віддалене введення вимкнено: надайте застосунку хоста дозвіл «Універсальний доступ» (Системні параметри > Приватність і безпека > Універсальний доступ), а потім підключіться знову." },
+  ja: { connect:"接続", reconnect:"今すぐ再接続", pin:"ペアリング PIN", kbd:"キーボード", paste:"ホストに貼り付け", copy:"ホストからコピー", kbd_aria:"キーボード入力",
+    video:"ビデオ", audio:"オーディオ", caps:"このブラウザは WebCodecs（{0}）に対応していないため、ストリーミングは動作しません。最新の Safari、Firefox、または Chromium をお試しください。",
+    dec_err:"デコーダーエラー：{0}", connecting:"接続中…", connected:"接続済み", rtt:"接続済み、RTT {0} ms", disc:"切断されました", retry:"{0}、再接続中…",
+    no_video:"このブラウザはビデオをデコードできません（WebCodecs 非対応）", failed:"接続に失敗しました。ホストの証明書は信頼されていますか？", enter_pin:"ホストに表示されている 6 桁の PIN を入力してください",
+    big:"クリップボードが大きすぎて同期できません（上限 1 MB）", pasted:"ホストのクリップボードに貼り付けました", empty:"クリップボードは空です", blocked:"ブラウザがクリップボードへのアクセスをブロックしました", copied:"ホストのクリップボードをコピーしました", hempty:"ホストのクリップボードは空です",
+    bad_hello:"ビューアからの無効なリクエスト", bad_version:"サポートされていないプロトコルバージョン", auth:"認証に失敗しました", busy:"別のビューアがすでに接続されています", capfail:"画面キャプチャに失敗しました：{0}",
+    noinput:"リモート入力は無効です：ホストアプリにアクセシビリティの権限を許可し（システム設定 > プライバシーとセキュリティ > アクセシビリティ）、再接続してください。" },
+  de: { connect:"Verbinden", reconnect:"Jetzt neu verbinden", pin:"Kopplungs-PIN", kbd:"Tastatur", paste:"In Host einfügen", copy:"Vom Host kopieren", kbd_aria:"Tastatureingabe",
+    video:"Video", audio:"Audio", caps:"Diesem Browser fehlt WebCodecs ({0}). Streaming funktioniert hier nicht; verwenden Sie ein aktuelles Safari, Firefox oder Chromium.",
+    dec_err:"Decoder-Fehler: {0}", connecting:"Verbindung wird hergestellt…", connected:"Verbunden", rtt:"Verbunden, RTT {0} ms", disc:"Getrennt", retry:"{0}, Verbindung wird neu aufgebaut…",
+    no_video:"Dieser Browser kann kein Video dekodieren (kein WebCodecs)", failed:"Verbindung fehlgeschlagen. Wird dem Zertifikat des Hosts vertraut?", enter_pin:"Geben Sie die 6-stellige PIN ein, die auf dem Host angezeigt wird",
+    big:"Zwischenablage zu groß zum Synchronisieren (Limit 1 MB)", pasted:"In die Zwischenablage des Hosts eingefügt", empty:"Die Zwischenablage ist leer", blocked:"Der Browser hat den Zugriff auf die Zwischenablage blockiert", copied:"Zwischenablage des Hosts kopiert", hempty:"Die Zwischenablage des Hosts ist leer",
+    bad_hello:"Ungültige Anfrage des Viewers", bad_version:"Nicht unterstützte Protokollversion", auth:"Authentifizierung fehlgeschlagen", busy:"Ein anderer Viewer ist bereits verbunden", capfail:"Bildschirmaufnahme fehlgeschlagen: {0}",
+    noinput:"Eingabe aus der Ferne deaktiviert: Erteilen Sie der Host-App die Bedienungshilfen-Berechtigung (Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen) und verbinden Sie sich erneut." },
+  cs: { connect:"Připojit", reconnect:"Připojit znovu", pin:"Párovací PIN", kbd:"Klávesnice", paste:"Vložit do hostitele", copy:"Kopírovat z hostitele", kbd_aria:"Vstup z klávesnice",
+    video:"video", audio:"zvuk", caps:"Tento prohlížeč nepodporuje WebCodecs ({0}). Streamování zde nebude fungovat; zkuste aktuální Safari, Firefox nebo Chromium.",
+    dec_err:"Chyba dekodéru: {0}", connecting:"Připojování…", connected:"Připojeno", rtt:"Připojeno, RTT {0} ms", disc:"Odpojeno", retry:"{0}, znovu se připojuji…",
+    no_video:"Tento prohlížeč neumí dekódovat video (chybí WebCodecs)", failed:"Připojení se nezdařilo. Je certifikát hostitele důvěryhodný?", enter_pin:"Zadejte 6místný PIN zobrazený na hostiteli",
+    big:"Schránka je příliš velká pro synchronizaci (limit 1 MB)", pasted:"Vloženo do schránky hostitele", empty:"Schránka je prázdná", blocked:"Prohlížeč zablokoval přístup ke schránce", copied:"Schránka hostitele zkopírována", hempty:"Schránka hostitele je prázdná",
+    bad_hello:"Neplatný požadavek od prohlížeče", bad_version:"Nepodporovaná verze protokolu", auth:"Ověření se nezdařilo", busy:"Již je připojen jiný prohlížeč", capfail:"Zachycení obrazovky se nezdařilo: {0}",
+    noinput:"Vzdálené ovládání je vypnuto: udělte aplikaci hostitele oprávnění Zpřístupnění (Nastavení systému > Soukromí a zabezpečení > Zpřístupnění) a připojte se znovu." },
+};
+const RTL = new Set(["ar"]);
+let LANG = "en";
+{
+  const want = [new URLSearchParams(location.search).get("lang"), ...(navigator.languages?.length ? navigator.languages : [navigator.language])];
+  for (const l of want) { const c = String(l || "").toLowerCase().split("-")[0]; if (I18N[c]) { LANG = c; break; } }
+}
+function t(k, a) { return (I18N[LANG][k] ?? I18N.en[k] ?? k).replace("{0}", a ?? ""); }
+// Fixed English strings sent by the host -> translation keys.
+const SERVER_MSG = { "bad hello": "bad_hello", "unsupported protocol version": "bad_version", "authentication failed": "auth", "another viewer is already connected": "busy",
+  "Remote input disabled: grant Accessibility permission to the host app (System Settings > Privacy & Security > Accessibility), then reconnect.": "noinput" };
+function serverMsg(m) { return SERVER_MSG[m] ? t(SERVER_MSG[m]) : m.startsWith("capture failed: ") ? t("capfail", m.slice(16)) : m; }
+document.documentElement.lang = LANG;
+document.documentElement.dir = RTL.has(LANG) ? "rtl" : "ltr";
+for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+for (const el of document.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", t(el.dataset.i18nAria));
+
 const hasVideo = "VideoDecoder" in window, hasAudio = "AudioDecoder" in window;
 $("caps").textContent = hasVideo && hasAudio ? "" :
-  "This browser lacks WebCodecs (" + [!hasVideo && "video", !hasAudio && "audio"].filter(Boolean).join(", ") +
-  "). Streaming will not work here; try a current Safari, Firefox or Chromium browser.";
+  t("caps", [!hasVideo && t("video"), !hasAudio && t("audio")].filter(Boolean).join(", "));
 
 function status(text, cls = "") { const s = $("status"); s.textContent = text; s.className = cls; }
 
@@ -77,7 +172,7 @@ function configureDecoder(cfg) {
   canvas.width = cfg.width; canvas.height = cfg.height;
   vdec = new VideoDecoder({
     output(f) { g2d.drawImage(f, 0, 0); f.close(); },
-    error(e) { status("Decoder error: " + e.message, "err"); resetDecoder(); ws?.close(); },
+    error(e) { status(t("dec_err", e.message), "err"); resetDecoder(); ws?.close(); },
   });
   // No `description` => the stream is Annex B with in-band SPS/PPS.
   vdec.configure({ codec: cfg.codec, codedWidth: cfg.width, codedHeight: cfg.height, optimizeForLatency: true });
@@ -144,7 +239,7 @@ let lastClip = "", hostClip = "";
 function sendClip(text) {
   if (!text || text === lastClip || ws?.readyState !== 1) return;
   const bytes = enc.encode(text);
-  if (bytes.length > 1048576) return toast("Clipboard too large to sync (limit 1 MB)");
+  if (bytes.length > 1048576) return toast(t("big"));
   lastClip = text;
   ws.send(frame(MSG.CLIP, bytes));
 }
@@ -164,12 +259,12 @@ async function onHostClip(text) {
 }
 // Explicit buttons: a tap is a real user gesture, so mobile browsers allow clipboard access.
 $("bpaste").addEventListener("click", async () => {
-  try { const t = await navigator.clipboard.readText(); lastClip = ""; sendClip(t); toast(t ? "Pasted to host clipboard" : "Clipboard is empty"); }
-  catch { toast("Browser blocked clipboard access"); }
+  try { const txt = await navigator.clipboard.readText(); lastClip = ""; sendClip(txt); toast(t(txt ? "pasted" : "empty")); }
+  catch { toast(t("blocked")); }
 });
 $("bcopy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(hostClip); toast(hostClip ? "Copied host clipboard" : "Host clipboard is empty"); }
-  catch { toast("Browser blocked clipboard access"); }
+  try { await navigator.clipboard.writeText(hostClip); toast(t(hostClip ? "copied" : "hempty")); }
+  catch { toast(t("blocked")); }
 });
 window.addEventListener("focus", pullLocalClipboard);
 canvas.addEventListener("pointerdown", pullLocalClipboard);
@@ -180,12 +275,12 @@ let retries = 0;
 function updateForm() {
   const paired = !!store.get("token");
   $("pin").hidden = paired;
-  $("go").textContent = paired ? "Reconnect now" : "Connect";
+  $("go").textContent = paired ? t("reconnect") : t("connect");
 }
 function connect(pin) {
   const token = store.get("token");
   if (!pin && !token) return;
-  status("Connecting…");
+  status(t("connecting"));
   $("go").disabled = true;
   ws = new WebSocket("wss://" + location.host + "/ws");
   ws.binaryType = "arraybuffer";
@@ -201,15 +296,15 @@ function connect(pin) {
       store.set("token", w.token);
       retries = 0;
       updateForm();
-      status("Connected", "ok");
+      status(t("connected"), "ok");
       document.body.classList.add("live");
       startPing();
     } else if (b[0] === MSG.ERROR) {
       const msg = dec.decode(b.subarray(1));
       if (msg === "authentication failed") { store.del("token"); updateForm(); }
-      status(msg, "err");
+      status(serverMsg(msg), "err");
     } else if (b[0] === MSG.VCONFIG) {
-      if (!hasVideo) return status("This browser cannot decode video (no WebCodecs)", "err");
+      if (!hasVideo) return status(t("no_video"), "err");
       configureDecoder(JSON.parse(dec.decode(b.subarray(1))));
     } else if (b[0] === MSG.VFRAME) {
       onVideoFrame(b);
@@ -220,11 +315,11 @@ function connect(pin) {
     } else if (b[0] === MSG.CLIP) {
       onHostClip(dec.decode(b.subarray(1)));
     } else if (b[0] === MSG.NOTICE) {
-      toast(dec.decode(b.subarray(1)));
+      toast(serverMsg(dec.decode(b.subarray(1))));
     } else if (b[0] === MSG.PING) {
       const sent = new DataView(b.buffer, 1).getFloat64(0);
       $("rtt").textContent = Math.round(performance.now() - sent) + " ms";
-      if (!document.body.classList.contains("live")) status("Connected, RTT " + (performance.now() - sent).toFixed(1) + " ms", "ok");
+      if (!document.body.classList.contains("live")) status(t("rtt", (performance.now() - sent).toFixed(1)), "ok");
     }
   };
   ws.onclose = () => {
@@ -232,15 +327,15 @@ function connect(pin) {
     // Token still stored => keep retrying with backoff (the PIN is single-use, so it can't be reused).
     // A rejected token is deleted by the ERROR handler, which ends the loop and brings the PIN form back.
     if (store.get("token")) {
-      const err = $("status").classList.contains("err") ? $("status").textContent : "Disconnected";
+      const err = $("status").classList.contains("err") ? $("status").textContent : t("disc");
       retries++;
-      status(err + ", reconnecting…");
+      status(t("retry", err));
       setTimeout(() => { if (!live() && (!ws || ws.readyState === 3) && store.get("token")) connect(null); },
                  Math.min(1500 * retries, 10000));
-    } else if (!$("status").classList.contains("err")) status("Disconnected");
+    } else if (!$("status").classList.contains("err")) status(t("disc"));
     updateForm();
   };
-  ws.onerror = () => status("Connection failed. Is the host's certificate trusted?", "err");
+  ws.onerror = () => status(t("failed"), "err");
 }
 
 let timer = null;
@@ -460,7 +555,7 @@ $("f").addEventListener("submit", (e) => {
   e.preventDefault();
   const pin = $("pin").value.trim();
   if (!pin && store.get("token")) return connect(null);   // already paired: reconnect with the saved token
-  if (!/^[0-9]{6}$/.test(pin)) return status("Enter the 6-digit PIN shown on the host", "err");
+  if (!/^[0-9]{6}$/.test(pin)) return status(t("enter_pin"), "err");
   connect(pin);
 });
 updateForm();
