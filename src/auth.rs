@@ -7,7 +7,7 @@
 //!   Tokens live in memory only; restarting the host invalidates them.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -15,6 +15,7 @@ use std::{
 use rand::RngExt;
 
 const MAX_ATTEMPTS: u32 = 5;
+const DEFAULT_TOKEN_TTL: Duration = Duration::from_secs(30 * 60);
 
 struct Pin {
     value: String,
@@ -24,12 +25,14 @@ struct Pin {
 
 pub struct Auth {
     ttl: Duration,
+    token_ttl: Duration,
     inner: Mutex<Inner>,
 }
 
 struct Inner {
     pin: Pin,
-    tokens: HashSet<String>,
+    /// token -> expiry. Sliding: refreshed on each successful use and when a session ends.
+    tokens: HashMap<String, Instant>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,7 +42,21 @@ pub enum PairError {
 
 impl Auth {
     pub fn new(ttl: Duration) -> Self {
-        Self { ttl, inner: Mutex::new(Inner { pin: new_pin(ttl), tokens: HashSet::new() }) }
+        Self { ttl, token_ttl: DEFAULT_TOKEN_TTL, inner: Mutex::new(Inner { pin: new_pin(ttl), tokens: HashMap::new() }) }
+    }
+
+    /// How long a session token stays valid after its last use / disconnect.
+    pub fn with_token_ttl(mut self, d: Duration) -> Self {
+        self.token_ttl = d;
+        self
+    }
+
+    /// Extend a token's validity (call when its session ends, so the reconnect window starts then).
+    pub fn touch(&self, token: &str) {
+        let mut g = self.inner.lock().unwrap();
+        if let Some(e) = g.tokens.get_mut(token) {
+            *e = Instant::now() + self.token_ttl;
+        }
     }
 
     /// Current PIN, rotating first if it has expired or been burned.
@@ -57,7 +74,12 @@ impl Auth {
     pub fn authenticate(&self, pin: Option<&str>, token: Option<&str>) -> Result<String, PairError> {
         let mut g = self.inner.lock().unwrap();
         if let Some(t) = token {
-            if g.tokens.iter().any(|known| ct_eq(known, t)) {
+            let now = Instant::now();
+            g.tokens.retain(|_, exp| *exp > now);
+            // Constant-time compare against every live token (no early exit on a prefix match).
+            let known = g.tokens.keys().fold(None, |hit: Option<String>, k| if ct_eq(k, t) { Some(k.clone()) } else { hit });
+            if let Some(k) = known {
+                g.tokens.insert(k, now + self.token_ttl);
                 return Ok(t.to_string());
             }
         }
@@ -66,7 +88,8 @@ impl Auth {
             if live && ct_eq(&g.pin.value, p) {
                 g.pin = new_pin(Duration::ZERO); // burn: single use
                 let token = random_hex(32);
-                g.tokens.insert(token.clone());
+                let exp = Instant::now() + self.token_ttl;
+                g.tokens.insert(token.clone(), exp);
                 return Ok(token);
             }
             g.pin.failures += 1;
@@ -127,6 +150,18 @@ mod tests {
         let a = Auth::new(Duration::ZERO);
         let (pin, _) = a.current_pin();
         assert!(a.authenticate(Some(&pin), None).is_err());
+    }
+
+    #[test]
+    fn expired_token_rejected_and_use_refreshes() {
+        let a = Auth::new(Duration::from_secs(60));
+        let (pin, _) = a.current_pin();
+        let t = a.authenticate(Some(&pin), None).unwrap();
+        assert!(a.authenticate(None, Some(&t)).is_ok());
+        let a = Auth::new(Duration::from_secs(60)).with_token_ttl(Duration::ZERO);
+        let (pin, _) = a.current_pin();
+        let t = a.authenticate(Some(&pin), None).unwrap();
+        assert!(a.authenticate(None, Some(&t)).is_err());
     }
 
     #[test]

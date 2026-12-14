@@ -127,3 +127,10 @@ Host -> viewer: `0x7e NOTICE` (UTF-8, non-fatal), used when Accessibility permis
 Host behaviour: CGEvent posted at the HID tap; needs **Accessibility** permission (checked per session via `AXIsProcessTrusted`; without it input is disabled and the viewer is told). Malformed/NaN messages are ignored, coordinates clamped. Modifier flags derive from held modifier keys. Drag events are used while a button is held. All held keys/buttons are released when the session ends; the viewer also releases on blur/hidden.
 
 Known limits: CapsLock not forwarded; browser-reserved shortcuts (Cmd+Q/W/T, etc.) may not be capturable (Chromium's Keyboard Lock only works in fullscreen); only the main display is controlled; no IME/non-ANSI-JIS special keys.
+
+## Reconnect and token lifetime
+
+- A session token stays valid for `--token-ttl` seconds (default 1800 = 30 min). The window is sliding: it is refreshed on every successful token auth and again when a session ends, so the 30 minutes count from the last disconnect and a live session never expires.
+- Tokens are held in memory only; restarting the host invalidates them (the viewer then falls back to the PIN form).
+- The viewer auto-reconnects with its stored token after an unexpected drop, and stops if the host rejects the token.
+- The host drops a viewer that sends nothing for 10 s (the viewer pings), so a half-open connection cannot hold the single-controller slot.

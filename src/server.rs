@@ -22,6 +22,8 @@ use axum_server::tls_rustls::RustlsConfig;
 use crate::{auth::Auth, protocol::*, tls::TlsMaterial};
 
 const VIEWER_HTML: &str = include_str!("viewer/index.html");
+/// The viewer pings every second; silence this long means a dead (half-open) connection.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MSG: usize = 1 << 20;
 
@@ -159,8 +161,11 @@ async fn session(mut sock: WebSocket, s: AppState) {
         None
     };
     let mut last_codec = String::new();
+    let idle = tokio::time::sleep(IDLE_TIMEOUT);
+    tokio::pin!(idle);
     loop {
         tokio::select! {
+            _ = &mut idle => { tracing::info!("viewer timed out"); break; }
             f = frx.recv() => {
                 let Some(f) = f else { break };
                 if let Some(c) = &f.codec {
@@ -180,6 +185,7 @@ async fn session(mut sock: WebSocket, s: AppState) {
                 if sock.send(Message::Binary(m.into())).await.is_err() { break; }
             }
             msg = sock.recv() => {
+                idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
                 match msg {
                     Some(Ok(Message::Binary(b))) => match b.first() {
                         Some(&MSG_PING) => { if sock.send(Message::Binary(b)).await.is_err() { break; } }
@@ -196,6 +202,7 @@ async fn session(mut sock: WebSocket, s: AppState) {
             }
         }
     }
+    s.auth.touch(&token); // reconnect window starts at disconnect
     drop(injector); // releases held keys/buttons
     drop(cap);
     tracing::info!("viewer disconnected");

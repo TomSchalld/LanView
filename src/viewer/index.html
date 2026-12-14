@@ -121,7 +121,14 @@ function connect(pin) {
       if (!document.body.classList.contains("live")) status("Connected, RTT " + (performance.now() - sent).toFixed(1) + " ms", "ok");
     }
   };
-  ws.onclose = () => { stopPing(); resetDecoder(); document.body.classList.remove("live"); $("go").disabled = false; if (!$("status").classList.contains("err")) status("Disconnected"); };
+  ws.onclose = () => {
+    const wasLive = document.body.classList.contains("live");
+    stopPing(); resetDecoder(); document.body.classList.remove("live"); $("go").disabled = false;
+    if ($("status").classList.contains("err")) return;
+    status("Disconnected");
+    // Dropped while live: retry with the stored token (the PIN is single-use, so it can't be reused).
+    if (wasLive && store.get("token")) { status("Disconnected, reconnecting…"); setTimeout(() => { if (!live() && ws?.readyState !== 0) connect(null); }, 1500); }
+  };
   ws.onerror = () => status("Connection failed. Is the host's certificate trusted?", "err");
 }
 
@@ -232,6 +239,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) relea
 $("f").addEventListener("submit", (e) => {
   e.preventDefault();
   const pin = $("pin").value.trim();
+  if (!pin && store.get("token")) return connect(null);   // already paired: reconnect with the saved token
   if (!/^[0-9]{6}$/.test(pin)) return status("Enter the 6-digit PIN shown on the host", "err");
   connect(pin);
 });

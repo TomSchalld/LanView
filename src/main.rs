@@ -35,6 +35,10 @@ struct Args {
     /// Seconds a pairing PIN stays valid.
     #[arg(long, default_value_t = 300)]
     pin_ttl: u64,
+
+    /// Seconds a session token stays valid after the viewer last disconnected (reconnect window).
+    #[arg(long, default_value_t = 1800)]
+    token_ttl: u64,
     /// Where to keep the local CA. Defaults to ~/Library/Application Support/macviewer.
     #[arg(long)]
     data_dir: Option<PathBuf>,
@@ -69,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
         println!("Local CA: trust it once on the viewer Mac via https://<host>:{}/ca.pem", args.bind.port());
     }
 
-    let auth = Arc::new(auth::Auth::new(Duration::from_secs(args.pin_ttl)));
+    let auth = Arc::new(auth::Auth::new(Duration::from_secs(args.pin_ttl)).with_token_ttl(Duration::from_secs(args.token_ttl)));
     let (pin, _) = auth.current_pin();
     println!("Pairing PIN: {pin}  (valid {}s, single use)", args.pin_ttl);
 
