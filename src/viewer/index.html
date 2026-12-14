@@ -139,7 +139,7 @@ function onAudioFrame(b) {
   adec.decode(new EncodedAudioChunk({ type: "key", timestamp: ts, data: b.subarray(9) }));
 }
 
-// ---- Clipboard (text only). Host -> viewer on receive; viewer -> host when the page regains focus. ----
+// ---- Clipboard (text only). Host -> viewer on receive; viewer -> host via the Paste button (or silently where the browser already allows it). ----
 let lastClip = "", hostClip = "";
 function sendClip(text) {
   if (!text || text === lastClip || ws?.readyState !== 1) return;
@@ -150,7 +150,12 @@ function sendClip(text) {
 }
 async function pullLocalClipboard() {
   if (!document.body.classList.contains("live") || !navigator.clipboard?.readText) return;
-  try { sendClip(await navigator.clipboard.readText()); } catch {}   // permission denied / no gesture: skip silently
+  try {
+    // Only read silently when the browser already granted access; never trigger a "Paste" prompt on a click.
+    const st = await navigator.permissions.query({ name: "clipboard-read" });
+    if (st.state !== "granted") return;
+    sendClip(await navigator.clipboard.readText());
+  } catch {}   // permission API unsupported (Safari/Firefox) or denied: use the Paste button
 }
 async function onHostClip(text) {
   hostClip = text;

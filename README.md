@@ -18,7 +18,7 @@ and control the host's screen. There is nothing to install on the viewer.
 
 - **Native sharp video**: ScreenCaptureKit capture, VideoToolbox H.264 hardware encoding, WebCodecs decoding in the browser. Retina resolution by default.
 - **Any modern browser**: Safari, Firefox and Chromium-based browsers (Chrome, Edge, Vivaldi …), desktop or mobile.
-- **Mouse and keyboard**, plus **text clipboard sync** and **audio** (AAC).
+- **Mouse and keyboard**, plus **text clipboard sync** and **audio** (AAC). Host to viewer clipboard is automatic; viewer to host uses a "Paste to host" button, so the browser never prompts on every click.
 - **Touch friendly**: tap, long-press for right-click, drag, two-finger scroll, pinch zoom, on-screen keyboard.
 - **Encrypted**: HTTPS and secure WebSocket only. LanView creates its own local certificate authority, or you can bring your own certificate.
 - **Safe pairing**: a one-time 6-digit PIN shown in the menu bar. It expires, is locked after 5 wrong tries, and one viewer controls the Mac at a time.

@@ -148,7 +148,7 @@ unlocks sound. If the host's audio encoder fails to start, video still works and
 
 **Clipboard (text only, max 1 MB).** `0x30` CLIPBOARD, in both directions, payload is UTF-8 text.
 - Host to viewer: the host polls `NSPasteboard.changeCount` every 250 ms. Existing contents at connect time are not sent.
-- Viewer to host: the viewer reads `navigator.clipboard` when the page regains focus or the canvas is clicked, and on `paste` events. Browsers may ask permission, and Safari only allows it during a gesture. Failures are silent.
+- Viewer to host: the viewer reads `navigator.clipboard` on focus or canvas click only when the browser has already granted `clipboard-read` (Chromium). It never triggers a permission prompt on click; otherwise the "Paste to host" button is the way.
 - Both sides remember the last synced text, so a value is never echoed back.
 
 ## To verify later
