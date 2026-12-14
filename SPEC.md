@@ -1,4 +1,4 @@
-# macviewer: Spec (draft v0.1)
+# LanView: Spec (draft v0.1)
 
 Remote-control one Mac from another on the same LAN. A Rust **host** agent runs on the controlled Mac. The **viewer** is a web page served by the host and opened in a browser on the other Mac.
 
@@ -18,7 +18,7 @@ Remote-control one Mac from another on the same LAN. A Rust **host** agent runs 
 
 ## Architecture
 ```
-Host Mac (macviewer host)                       Viewer Mac (browser)
+Host Mac (lanview host)                       Viewer Mac (browser)
 ┌───────────────────────────────┐             ┌──────────────────────────┐
 │ ScreenCaptureKit  -> frames   │             │ https://host.local:PORT  │
 │ VideoToolbox H.264 encoder    │  WSS        │ WebCodecs VideoDecoder   │
@@ -38,7 +38,7 @@ The host is one binary with no viewer binary. It serves the HTML/JS viewer (embe
 - **clipboard**: poll `NSPasteboard` changeCount, send text on change, apply remote text. Loop-guarded so an applied clip isn't echoed back.
 - **menu bar** (`ui`): `tao` event loop on the main thread with `tray-icon` for the status item (NSStatusItem under the hood). Menu: status, show PIN / URL, connected viewer + disconnect, view-only toggle, resolution mode, open permissions help, quit. The tokio runtime runs on background threads. `--headless` skips the UI.
 - **server**: `axum` + `tokio` + `rustls` (`axum-server`), `tokio-tungstenite` for WS (or axum's built-in WS).
-- **discovery**: advertise `_macviewer._tcp` over mDNS (`mdns-sd`) and print the URL. Viewing at `https://<hostname>.local:PORT` works without discovery code.
+- **discovery**: advertise `_lanview._tcp` over mDNS (`mdns-sd`) and print the URL. Viewing at `https://<hostname>.local:PORT` works without discovery code.
 
 ## Protocol (WS binary messages)
 First byte = message type, the rest is payload.
@@ -68,7 +68,7 @@ With 2 or 3 and a trusted cert, no browser shows a warning, which matters most f
 
 ## Security
 - Host listens on LAN only (configurable bind address and `--port`, default 0.0.0.0:8443; unverified whether ports below 1024 work unprivileged on macOS 13+; use a high port unless tested). No auth means no stream or input.
-- Cert material lives in `~/Library/Application Support/macviewer/` (key files mode 0600). See TLS certificates above.
+- Cert material lives in `~/Library/Application Support/lanview/` (key files mode 0600). See TLS certificates above.
 - Pairing: host prints/shows a 6-digit PIN, valid for one pairing, configurable expiry (`--pin-ttl`, default 300 s), and burned and rotated after 5 failed attempts in total (global, not per client). A success yields a random session token for reconnects.
 - Single controller at a time. The host shows an indicator and a hotkey or menu option to kick the viewer / disable input.
 - Input injection can be toggled to view-only.

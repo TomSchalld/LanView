@@ -48,7 +48,7 @@ pub fn local_ca(dir: &Path, extra_sans: &[String]) -> Result<TlsMaterial> {
     } else {
         let mut p = CertificateParams::default();
         let mut dn = DistinguishedName::new();
-        dn.push(DnType::CommonName, "macviewer local CA");
+        dn.push(DnType::CommonName, "LanView local CA");
         p.distinguished_name = dn;
         p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
@@ -96,7 +96,7 @@ pub fn local_ca(dir: &Path, extra_sans: &[String]) -> Result<TlsMaterial> {
         })
         .collect::<Result<_, rcgen::Error>>()?;
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, "macviewer host");
+    dn.push(DnType::CommonName, "LanView host");
     params.distinguished_name = dn;
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     // Apple rejects server certs valid for more than 398 days.

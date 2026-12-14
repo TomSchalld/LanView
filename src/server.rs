@@ -72,7 +72,7 @@ async fn ca(State(s): State<AppState>) -> Response {
         Some(pem) => (
             [
                 (header::CONTENT_TYPE, "application/x-pem-file"),
-                (header::CONTENT_DISPOSITION, "attachment; filename=\"macviewer-ca.pem\""),
+                (header::CONTENT_DISPOSITION, "attachment; filename=\"lanview-ca.pem\""),
             ],
             pem.as_str().to_owned(),
         )

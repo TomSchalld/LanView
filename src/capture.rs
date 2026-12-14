@@ -42,7 +42,7 @@ pub struct Ivars {
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "MacViewerOutput"]
+    #[name = "LanViewOutput"]
     #[ivars = Ivars]
     struct Output;
 
@@ -140,7 +140,7 @@ pub fn start(tx: Sender<EncodedFrame>, atx: Sender<AudioPacket>) -> Result<Captu
         unsafe { msg_send![super(this), init] }
     };
     let stream = unsafe { SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &cfg, None) };
-    let queue = DispatchQueue::new("macviewer.capture", None);
+    let queue = DispatchQueue::new("lanview.capture", None);
     unsafe {
         stream
             .addStreamOutput_type_sampleHandlerQueue_error(
@@ -151,7 +151,7 @@ pub fn start(tx: Sender<EncodedFrame>, atx: Sender<AudioPacket>) -> Result<Captu
             .map_err(|e| anyhow!("addStreamOutput: {}", e.localizedDescription()))?;
     }
     if out.ivars().audio.is_some() {
-        let aq = DispatchQueue::new("macviewer.audio", None);
+        let aq = DispatchQueue::new("lanview.audio", None);
         unsafe {
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(

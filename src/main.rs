@@ -43,7 +43,7 @@ struct Args {
     /// Seconds a session token stays valid after the viewer last disconnected (reconnect window).
     #[arg(long, long)]
     token_ttl: Option<u64>,
-    /// Where to keep the local CA. Defaults to ~/Library/Application Support/macviewer.
+    /// Where to keep the local CA. Defaults to ~/Library/Application Support/lanview.
     #[arg(long)]
     data_dir: Option<PathBuf>,
 }
@@ -58,7 +58,7 @@ fn main() -> anyhow::Result<()> {
 
     let dir = match args.data_dir.clone() {
         Some(d) => d,
-        None => ProjectDirs::from("", "", "macviewer")
+        None => ProjectDirs::from("", "", "lanview")
             .ok_or_else(|| anyhow::anyhow!("no home directory"))?
             .data_dir()
             .to_path_buf(),

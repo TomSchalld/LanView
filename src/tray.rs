@@ -84,7 +84,7 @@ pub fn run(auth: Arc<Auth>, port: u16, data_dir: Option<PathBuf>, status: Server
                     TrayIconBuilder::new()
                         .with_menu(Box::new(menu.clone()))
                         .with_icon_templated(icon())
-                        .with_tooltip("macviewer")
+                        .with_tooltip("LanView")
                         .build()
                         .expect("tray icon"),
                 );
