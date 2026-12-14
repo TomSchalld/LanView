@@ -114,5 +114,5 @@ fn main() -> anyhow::Result<()> {
         *st.lock().unwrap() = Some(msg);
     });
     // The data dir only holds the CA when we generated it.
-    tray::run(auth, bind.port(), (!imported).then_some(dir), status)
+    tray::run(auth, bind.port(), dir, !imported, status)
 }

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LanView help</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.55 -apple-system,system-ui,sans-serif}
+body{max-width:46rem;margin:2rem auto;padding:0 1rem}
+h1{margin-bottom:.2rem}h2{margin-top:2rem;border-bottom:1px solid #8884;padding-bottom:.2rem}
+code,kbd{background:#8882;padding:.1em .35em;border-radius:4px;font-size:.9em}
+.sub{opacity:.7;margin-top:0}
+</style></head><body>
+<h1>LanView</h1>
+<p class="sub">View and control this Mac from a browser on your local network.</p>
+
+<h2>Connect</h2>
+<ol>
+<li>On the viewer device, open <code>https://&lt;this-mac&gt;.local:8443/</code> (or the Mac's IP address). The port is shown in the menu and can be changed with <code>--port</code> or in <code>config.json</code>.</li>
+<li>Enter the 6-digit <b>Pairing PIN</b> from the LanView menu-bar menu. A PIN works once and expires after a few minutes.</li>
+<li>After pairing, the viewer reconnects by itself for 30 minutes without a PIN.</li>
+</ol>
+
+<h2>First time: trust the certificate</h2>
+<p>LanView creates its own certificate authority. Open <code>https://&lt;this-mac&gt;.local:8443/ca.pem</code> on the viewer, install the file and mark it as trusted (on a Mac: Keychain Access, set <i>Always Trust</i>; on iOS: install the profile, then enable it under Settings → General → About → Certificate Trust Settings). Until then the browser shows a warning. The "Open data folder" menu item reveals the CA files.</p>
+
+<h2>Permissions on this Mac</h2>
+<ul>
+<li><b>Screen Recording</b>: required to see the screen and hear audio.</li>
+<li><b>Accessibility</b>: required for mouse and keyboard control.</li>
+</ul>
+<p>The menu shows ✓ or ✗ for each. Click an entry to open the matching System Settings pane, enable LanView, then restart LanView.</p>
+
+<h2>Using the viewer</h2>
+<ul>
+<li><b>Mouse / keyboard</b>: they work as on the host. System shortcuts may be captured by the viewer's own OS.</li>
+<li><b>Touch</b>: tap = click, double-tap = double-click, long-press = right-click, one-finger drag = drag, two-finger drag = scroll, pinch = zoom the view.</li>
+<li><b>Keyboard button</b> opens the on-screen keyboard on phones and tablets.</li>
+<li><b>Paste to host / Copy from host</b> transfer clipboard text.</li>
+</ul>
+
+<h2>Troubleshooting</h2>
+<ul>
+<li><b>"Address already in use"</b>: another program uses the port. Pick another with <code>--port</code>, or <code>"port"</code> in <code>config.json</code> (in the data folder).</li>
+<li><b>Black screen</b>: Screen Recording is not granted, or LanView was not restarted after granting it.</li>
+<li><b>Clicks do nothing</b>: Accessibility is not granted.</li>
+<li><b>Busy</b>: only one viewer can control the Mac at a time.</li>
+<li><b>Firewall</b>: allow incoming connections for LanView when macOS asks.</li>
+</ul>
+
+<h2>Security</h2>
+<p>Traffic is encrypted (TLS). Only devices that know the PIN can connect, and the PIN is locked after 5 wrong attempts. Use LanView only on networks you trust.</p>
+</body></html>

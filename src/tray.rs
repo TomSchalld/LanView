@@ -14,7 +14,7 @@ use tao::{
 };
 use tray_icon::{
     Icon, TrayIconBuilder,
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
 use crate::auth::Auth;
@@ -23,13 +23,14 @@ unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
 }
 
+const HELP_HTML: &str = include_str!("help.html");
 const SETTINGS_ACCESSIBILITY: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const SETTINGS_SCREEN: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
 /// Shared with the server thread: `Some(msg)` once the server has stopped with an error.
 pub type ServerStatus = Arc<Mutex<Option<String>>>;
 
-pub fn run(auth: Arc<Auth>, port: u16, data_dir: Option<PathBuf>, status: ServerStatus) -> ! {
+pub fn run(auth: Arc<Auth>, port: u16, data_dir: PathBuf, has_ca: bool, status: ServerStatus) -> ! {
     let mut event_loop = EventLoopBuilder::new().build();
     event_loop.set_activation_policy(ActivationPolicy::Accessory); // no Dock icon
 
@@ -40,7 +41,17 @@ pub fn run(auth: Arc<Auth>, port: u16, data_dir: Option<PathBuf>, status: Server
     let m_new = MenuItem::new("Generate new PIN", true, None);
     let m_acc = MenuItem::new("Accessibility", true, None);
     let m_scr = MenuItem::new("Screen Recording", true, None);
-    let m_dir = MenuItem::new("Open data folder", data_dir.is_some(), None);
+    let m_dir = MenuItem::new("Open data folder", has_ca, None);
+    let m_help = MenuItem::new("Help", true, None);
+    let about = PredefinedMenuItem::about(
+        Some("About LanView"),
+        Some(AboutMetadata {
+            name: Some("LanView".into()),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            comments: Some("View and control this Mac from a browser on your local network.".into()),
+            ..Default::default()
+        }),
+    );
     let m_quit = MenuItem::new("Quit", true, None);
     menu.append_items(&[
         &m_status,
@@ -53,12 +64,15 @@ pub fn run(auth: Arc<Auth>, port: u16, data_dir: Option<PathBuf>, status: Server
         &m_scr,
         &PredefinedMenuItem::separator(),
         &m_dir,
+        &m_help,
+        &about,
+        &PredefinedMenuItem::separator(),
         &m_quit,
     ])
     .expect("menu");
 
-    let (id_copy, id_new, id_acc, id_scr, id_dir, id_quit) =
-        (m_copy.id().clone(), m_new.id().clone(), m_acc.id().clone(), m_scr.id().clone(), m_dir.id().clone(), m_quit.id().clone());
+    let (id_copy, id_new, id_acc, id_scr, id_dir, id_help, id_quit) =
+        (m_copy.id().clone(), m_new.id().clone(), m_acc.id().clone(), m_scr.id().clone(), m_dir.id().clone(), m_help.id().clone(), m_quit.id().clone());
 
     let auth2 = auth.clone();
     let mut tray = None;
@@ -107,8 +121,12 @@ pub fn run(auth: Arc<Auth>, port: u16, data_dir: Option<PathBuf>, status: Server
             } else if ev.id == id_scr {
                 open(SETTINGS_SCREEN);
             } else if ev.id == id_dir {
-                if let Some(d) = &data_dir {
-                    open(&d.to_string_lossy());
+                open(&data_dir.to_string_lossy());
+            } else if ev.id == id_help {
+                // Written to the user's own data dir (not a shared temp path), then opened in the browser.
+                let f = data_dir.join("help.html");
+                if std::fs::create_dir_all(&data_dir).is_ok() && std::fs::write(&f, HELP_HTML).is_ok() {
+                    open(&f.to_string_lossy());
                 }
             }
         }
