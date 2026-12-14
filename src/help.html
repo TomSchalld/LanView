@@ -45,6 +45,9 @@ code,kbd{background:#8882;padding:.1em .35em;border-radius:4px;font-size:.9em}
 <li><b>Firewall</b>: allow incoming connections for LanView when macOS asks.</li>
 </ul>
 
+<h2>Trusted certificate (experimental)</h2>
+<p>To avoid trusting the local CA on each device, LanView can get a Let's Encrypt certificate for your own domain via deSEC. Point an A record of the domain at this Mac's LAN IP, store a deSEC token with <code>lanview --desec-save-token</code>, then start with <code>--acme-domain</code>. See the README for details. This feature is experimental.</p>
+
 <h2>Security</h2>
 <p>Traffic is encrypted (TLS). Only devices that know the PIN can connect, and the PIN is locked after 5 wrong attempts. Use LanView only on networks you trust.</p>
 </body></html>

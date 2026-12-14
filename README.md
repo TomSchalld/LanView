@@ -82,6 +82,16 @@ writes `dist/LanView-<version>.zip`.
 - Session tokens live in memory only. Quitting LanView ends all sessions.
 - Report security problems to the author privately rather than in a public issue.
 
+## Trusted certificate with Let's Encrypt (experimental)
+
+Instead of trusting the local CA on every viewer, LanView can obtain a publicly trusted certificate through ACME with the DNS-01 challenge. This is **experimental** and talks to the real Let's Encrypt production service, which rate-limits failed validations, so LanView backs off between retries.
+
+1. Put your domain on [deSEC](https://desec.io) and add an `A` record, for example `mac.example.org`, pointing to this Mac's LAN IP (done once).
+2. Store a deSEC API token in the macOS Keychain: `echo "$TOKEN" | lanview --desec-save-token`. The token is never written to `config.json` or the command line. You can also set `LANVIEW_DESEC_TOKEN`.
+3. Start with `lanview --acme-domain mac.example.org --acme-email you@example.org`. Using ACME means you accept the CA's terms of service.
+
+LanView starts at once with the local-CA certificate and swaps in the ACME certificate when it is issued. It then renews about 30 days before expiry. Before asking the CA to validate, it waits for the TXT record to appear on deSEC's name servers, for at most `--acme-propagation-wait` seconds (default 600). `--acme-directory` selects another ACME server (for example Let's Encrypt staging). The same settings are available in `config.json` as `acme_domain`, `acme_email`, `acme_dns`, `acme_propagation_wait` and `acme_directory`.
+
 ## Status
 
 | Area | State |
@@ -91,7 +101,8 @@ writes `dist/LanView-<version>.zip`.
 | Mouse and keyboard input, audio | Working, verified |
 | Clipboard | Implemented, awaiting device testing |
 | Menu-bar UI, permissions, config, touch input | Implemented, partly verified |
-| Let's Encrypt (ACME, DNS-01 with deSEC), mDNS, adaptive quality | Planned |
+| Let's Encrypt (ACME, DNS-01 with deSEC) | Experimental, untested against the live service |
+| mDNS, adaptive quality | Planned |
 | Other DNS providers (Cloudflare, Google, AWS, Azure) | Planned |
 
 The design and wire protocol are described in [SPEC.md](SPEC.md).
