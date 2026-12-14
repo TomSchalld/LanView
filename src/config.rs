@@ -18,6 +18,17 @@ pub struct Config {
     pub pin_ttl: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_ttl: Option<u64>,
+    /// EXPERIMENTAL: ACME certificate settings (the API token is never stored here).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acme_domain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acme_email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acme_dns: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acme_propagation_wait: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acme_directory: Option<String>,
 }
 
 impl Config {

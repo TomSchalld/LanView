@@ -9,7 +9,7 @@ use std::{
     io::Write,
     net::{IpAddr, UdpSocket},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use anyhow::{Context, Result};
@@ -119,7 +119,7 @@ fn cidr(ip: [u8; 4], prefix: u8) -> rcgen::CidrSubnet {
     rcgen::CidrSubnet::from_v4_prefix(ip, prefix)
 }
 
-fn write_private(path: &PathBuf, data: &[u8]) -> Result<()> {
+pub fn write_private(path: &std::path::Path, data: &[u8]) -> Result<()> {
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create(true)

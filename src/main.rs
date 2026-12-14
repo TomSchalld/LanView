@@ -1,8 +1,11 @@
+mod acme;
 mod audio;
 mod auth;
 mod capture;
 mod clipboard;
 mod config;
+mod desec;
+mod dns;
 mod encode;
 mod input;
 mod protocol;
@@ -46,6 +49,26 @@ struct Args {
     /// Where to keep the local CA. Defaults to ~/Library/Application Support/lanview.
     #[arg(long)]
     data_dir: Option<PathBuf>,
+    /// EXPERIMENTAL: get a publicly trusted certificate for this domain via ACME DNS-01
+    /// (Let's Encrypt). The domain must resolve to this Mac's LAN IP (set once in your DNS).
+    #[arg(long)]
+    acme_domain: Option<String>,
+    /// Contact e-mail for the ACME account (expiry notices). Using ACME means you accept the CA's terms of service.
+    #[arg(long)]
+    acme_email: Option<String>,
+    /// DNS provider that hosts the domain. Only `desec` is supported so far.
+    #[arg(long)]
+    acme_dns: Option<String>,
+    /// Max seconds to wait for the challenge TXT record to propagate before validation (default 600).
+    #[arg(long)]
+    acme_propagation_wait: Option<u64>,
+    /// ACME directory URL (default: Let's Encrypt production). Use the staging URL to test without rate limits.
+    #[arg(long)]
+    acme_directory: Option<String>,
+    /// Read a deSEC API token from stdin and store it in the macOS Keychain, then exit.
+    /// (Alternatively set LANVIEW_DESEC_TOKEN in the environment.)
+    #[arg(long)]
+    desec_save_token: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -55,6 +78,16 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
     let args = Args::parse();
+
+    if args.desec_save_token {
+        let mut tok = String::new();
+        std::io::stdin().read_line(&mut tok)?;
+        let tok = tok.trim();
+        anyhow::ensure!(!tok.is_empty(), "no token on stdin");
+        desec::save_token(tok)?;
+        println!("deSEC token saved to the macOS Keychain.");
+        return Ok(());
+    }
 
     let dir = match args.data_dir.clone() {
         Some(d) => d,
@@ -90,7 +123,23 @@ fn main() -> anyhow::Result<()> {
     let auth = Arc::new(auth::Auth::new(Duration::from_secs(pin_ttl)).with_token_ttl(Duration::from_secs(token_ttl)));
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
 
-    let ctl = server::Controller::new(rt.handle().clone(), bind, tls, auth.clone());
+    let ctl = server::Controller::new(rt.handle().clone(), bind, tls, auth.clone())?;
+
+    if let Some(domain) = args.acme_domain.clone().or(cfg.acme_domain.clone()) {
+        let provider = args.acme_dns.clone().or(cfg.acme_dns.clone()).unwrap_or_else(|| "desec".into());
+        anyhow::ensure!(provider == "desec", "unsupported --acme-dns '{provider}' (only 'desec' so far)");
+        let token = desec::load_token()?;
+        let dns: Arc<dyn dns::DnsProvider> = Arc::new(desec::Desec::new(token)?);
+        let c = acme::AcmeConfig {
+            domain,
+            email: args.acme_email.clone().or(cfg.acme_email.clone()),
+            directory: args.acme_directory.clone().or(cfg.acme_directory.clone()).unwrap_or_else(acme::PRODUCTION),
+            propagation_wait: Duration::from_secs(args.acme_propagation_wait.or(cfg.acme_propagation_wait).unwrap_or(600)),
+            dir: dir.clone(),
+        };
+        tracing::warn!("ACME certificates are EXPERIMENTAL");
+        acme::spawn(rt.handle(), c, dns, ctl.clone());
+    }
 
     if args.headless {
         let (pin, _) = auth.current_pin();

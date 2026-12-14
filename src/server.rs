@@ -38,7 +38,9 @@ struct AppState {
 /// Owns the listener so it can be paused, resumed and moved to another port while the app runs.
 pub struct Controller {
     rt: tokio::runtime::Handle,
-    tls: TlsMaterial,
+    /// Shared with every listener; reloading it swaps the certificate for new connections.
+    tls_config: RustlsConfig,
+    ca_pem: Option<Arc<String>>,
     auth: Arc<Auth>,
     inner: Mutex<Inner>,
 }
@@ -54,8 +56,16 @@ struct Inner {
 }
 
 impl Controller {
-    pub fn new(rt: tokio::runtime::Handle, addr: SocketAddr, tls: TlsMaterial, auth: Arc<Auth>) -> Arc<Self> {
-        Arc::new(Self { rt, tls, auth, inner: Mutex::new(Inner { running: None, error: None, addr, generation: 0 }) })
+    pub fn new(rt: tokio::runtime::Handle, addr: SocketAddr, tls: TlsMaterial, auth: Arc<Auth>) -> anyhow::Result<Arc<Self>> {
+        let tls_config = rt.block_on(RustlsConfig::from_pem(tls.cert_pem.clone().into(), tls.key_pem.clone().into()))?;
+        let ca_pem = tls.ca_pem.map(Arc::new);
+        Ok(Arc::new(Self { rt, tls_config, ca_pem, auth, inner: Mutex::new(Inner { running: None, error: None, addr, generation: 0 }) }))
+    }
+
+    /// Swap the served certificate (e.g. after ACME issuance or renewal) without dropping the listener.
+    pub async fn reload_tls(&self, cert_pem: String, key_pem: String) -> anyhow::Result<()> {
+        self.tls_config.reload_from_pem(cert_pem.into(), key_pem.into()).await?;
+        Ok(())
     }
 
     /// Port we are listening on, or `None` while paused or stopped.
@@ -99,9 +109,7 @@ impl Controller {
         }
         let listener = std::net::TcpListener::bind(addr).with_context(|| format!("cannot listen on port {}", addr.port()))?;
         listener.set_nonblocking(true)?;
-        let config = self
-            .rt
-            .block_on(RustlsConfig::from_pem(self.tls.cert_pem.clone(), self.tls.key_pem.clone()))?;
+        let config = self.tls_config.clone();
         let _guard = self.rt.enter(); // registering the socket needs a reactor
         let server = axum_server::from_tcp_rustls(listener, config)?;
         if let Some((h, _)) = i.running.take() {
@@ -109,7 +117,7 @@ impl Controller {
         }
         let state = AppState {
             auth: self.auth.clone(),
-            ca_pem: self.tls.ca_pem.clone().map(Arc::new),
+            ca_pem: self.ca_pem.clone(),
             busy: Arc::new(AtomicBool::new(false)),
         };
         let app = Router::new()
@@ -337,7 +345,7 @@ mod tests {
     fn ctl(port: u16) -> (tokio::runtime::Runtime, Arc<Controller>) {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
         let tls = crate::tls::local_ca(&std::env::temp_dir().join(format!("lanview-test-{}", std::process::id())), &[]).unwrap();
-        let c = Controller::new(rt.handle().clone(), ([127, 0, 0, 1], port).into(), tls, Arc::new(Auth::new(Duration::from_secs(60))));
+        let c = Controller::new(rt.handle().clone(), ([127, 0, 0, 1], port).into(), tls, Arc::new(Auth::new(Duration::from_secs(60)))).unwrap();
         (rt, c)
     }
 
