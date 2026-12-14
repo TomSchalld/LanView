@@ -85,6 +85,13 @@ function onVideoFrame(b) {
   const ts = Number(new DataView(b.buffer, b.byteOffset + 2, 8).getBigUint64(0));
   vdec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts, data: b.subarray(10) }));
 }
+let retries = 0;
+// With a saved token the PIN field is unnecessary: hide it (it returns if the host rejects the token).
+function updateForm() {
+  const paired = !!store.get("token");
+  $("pin").hidden = paired;
+  $("go").textContent = paired ? "Reconnect now" : "Connect";
+}
 function connect(pin) {
   const token = store.get("token");
   if (!pin && !token) return;
@@ -102,12 +109,14 @@ function connect(pin) {
     if (b[0] === MSG.WELCOME) {
       const w = JSON.parse(dec.decode(b.subarray(1)));
       store.set("token", w.token);
+      retries = 0;
+      updateForm();
       status("Connected", "ok");
       document.body.classList.add("live");
       startPing();
     } else if (b[0] === MSG.ERROR) {
       const msg = dec.decode(b.subarray(1));
-      if (msg === "authentication failed") store.del("token");
+      if (msg === "authentication failed") { store.del("token"); updateForm(); }
       status(msg, "err");
     } else if (b[0] === MSG.VCONFIG) {
       if (!hasVideo) return status("This browser cannot decode video (no WebCodecs)", "err");
@@ -122,12 +131,17 @@ function connect(pin) {
     }
   };
   ws.onclose = () => {
-    const wasLive = document.body.classList.contains("live");
     stopPing(); resetDecoder(); document.body.classList.remove("live"); $("go").disabled = false;
-    if ($("status").classList.contains("err")) return;
-    status("Disconnected");
-    // Dropped while live: retry with the stored token (the PIN is single-use, so it can't be reused).
-    if (wasLive && store.get("token")) { status("Disconnected, reconnecting…"); setTimeout(() => { if (!live() && ws?.readyState !== 0) connect(null); }, 1500); }
+    // Token still stored => keep retrying with backoff (the PIN is single-use, so it can't be reused).
+    // A rejected token is deleted by the ERROR handler, which ends the loop and brings the PIN form back.
+    if (store.get("token")) {
+      const err = $("status").classList.contains("err") ? $("status").textContent : "Disconnected";
+      retries++;
+      status(err + ", reconnecting…");
+      setTimeout(() => { if (!live() && (!ws || ws.readyState === 3) && store.get("token")) connect(null); },
+                 Math.min(1500 * retries, 10000));
+    } else if (!$("status").classList.contains("err")) status("Disconnected");
+    updateForm();
   };
   ws.onerror = () => status("Connection failed. Is the host's certificate trusted?", "err");
 }
@@ -243,6 +257,7 @@ $("f").addEventListener("submit", (e) => {
   if (!/^[0-9]{6}$/.test(pin)) return status("Enter the 6-digit PIN shown on the host", "err");
   connect(pin);
 });
+updateForm();
 if (store.get("token")) connect(null);
 </script>
 </body>
