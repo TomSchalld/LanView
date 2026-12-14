@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>macviewer</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1d1d1f; --mut:#6e6e73; --acc:#0a64ff; --err:#d70015; --ok:#248a3d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161618; --fg:#f5f5f7; --mut:#98989d; --acc:#4d94ff; --err:#ff6961; --ok:#30d158; } }
+  html,body { height:100%; margin:0; background:var(--bg); color:var(--fg); font:16px/1.4 -apple-system,system-ui,sans-serif; }
+  main { max-width:22rem; margin:0 auto; padding:12vh 16px 0; }
+  h1 { font-size:1.4rem; margin:0 0 1.5rem; }
+  input { font:inherit; font-size:1.6rem; letter-spacing:.35em; width:100%; box-sizing:border-box; padding:.5rem .75rem; text-align:center;
+          border:1px solid var(--mut); border-radius:8px; background:transparent; color:inherit; }
+  button { font:inherit; margin-top:1rem; width:100%; padding:.6rem; border:0; border-radius:8px; background:var(--acc); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  #status { margin-top:1rem; color:var(--mut); min-height:1.4em; }
+  #status.err { color:var(--err); } #status.ok { color:var(--ok); }
+  #screen { display:none; position:fixed; inset:0; width:100vw; height:100vh; object-fit:contain; background:#000; }
+  body.live main { display:none; } body.live #screen { display:block; }
+  small { display:block; margin-top:2rem; color:var(--mut); }
+#toast{position:fixed;left:50%;top:12px;transform:translateX(-50%);max-width:80vw;padding:8px 14px;border-radius:8px;background:#b45309;color:#fff;font:14px system-ui;display:none;z-index:9}
+</style>
+</head>
+<body>
+<main>
+  <h1>macviewer</h1>
+  <form id="f" autocomplete="off">
+    <label for="pin" hidden>Pairing PIN</label>
+    <input id="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="••••••" autofocus>
+    <button id="go">Connect</button>
+  </form>
+  <div id="status" role="status"></div>
+  <small id="caps"></small>
+</main>
+<canvas id="screen" tabindex="0"></canvas>
+<div id="toast" role="alert"></div>
+<script>
+"use strict";
+const MSG = { HELLO: 1, WELCOME: 2, ERROR: 0x7f, PING: 0x41, VCONFIG: 0x10, VFRAME: 0x11, KEYREQ: 0x12, MMOVE: 0x20, MBTN: 0x21, SCROLL: 0x22, KEY: 0x23, NOTICE: 0x7e };
+const $ = (id) => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+
+const hasVideo = "VideoDecoder" in window, hasAudio = "AudioDecoder" in window;
+$("caps").textContent = hasVideo && hasAudio ? "" :
+  "This browser lacks WebCodecs (" + [!hasVideo && "video", !hasAudio && "audio"].filter(Boolean).join(", ") +
+  "). Streaming will not work here; try a current Safari, Firefox or Chromium browser.";
+
+function status(text, cls = "") { const s = $("status"); s.textContent = text; s.className = cls; }
+
+function frame(type, payload) {
+  const out = new Uint8Array(1 + payload.length);
+  out[0] = type; out.set(payload, 1);
+  return out;
+}
+
+let ws = null;
+let vdec = null, gotKey = false;
+const canvas = $("screen"), g2d = canvas.getContext("2d");
+
+function resetDecoder() { try { vdec?.close(); } catch {} vdec = null; gotKey = false; }
+function configureDecoder(cfg) {
+  resetDecoder();
+  canvas.width = cfg.width; canvas.height = cfg.height;
+  vdec = new VideoDecoder({
+    output(f) { g2d.drawImage(f, 0, 0); f.close(); },
+    error(e) { status("Decoder error: " + e.message, "err"); resetDecoder(); ws?.close(); },
+  });
+  // No `description` => the stream is Annex B with in-band SPS/PPS.
+  vdec.configure({ codec: cfg.codec, codedWidth: cfg.width, codedHeight: cfg.height, optimizeForLatency: true });
+  if (ws?.readyState === 1) ws.send(new Uint8Array([MSG.KEYREQ]));
+}
+function onVideoFrame(b) {
+  if (!vdec || vdec.state !== "configured") return;
+  const key = (b[1] & 1) === 1;
+  if (!key && !gotKey) return;
+  gotKey = true;
+  // Backpressure: if the decoder is far behind, skip to the next keyframe.
+  if (vdec.decodeQueueSize > 8 && !key) { gotKey = false; ws.send(new Uint8Array([MSG.KEYREQ])); return; }
+  const ts = Number(new DataView(b.buffer, b.byteOffset + 2, 8).getBigUint64(0));
+  vdec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts, data: b.subarray(10) }));
+}
+function connect(pin) {
+  const token = store.get("token");
+  if (!pin && !token) return;
+  status("Connecting…");
+  $("go").disabled = true;
+  ws = new WebSocket("wss://" + location.host + "/ws");
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    const hello = { version: 1 };
+    if (pin) hello.pin = pin; else hello.token = token;
+    ws.send(frame(MSG.HELLO, enc.encode(JSON.stringify(hello))));
+  };
+  ws.onmessage = (ev) => {
+    const b = new Uint8Array(ev.data);
+    if (b[0] === MSG.WELCOME) {
+      const w = JSON.parse(dec.decode(b.subarray(1)));
+      store.set("token", w.token);
+      status("Connected", "ok");
+      document.body.classList.add("live");
+      startPing();
+    } else if (b[0] === MSG.ERROR) {
+      const msg = dec.decode(b.subarray(1));
+      if (msg === "authentication failed") store.del("token");
+      status(msg, "err");
+    } else if (b[0] === MSG.VCONFIG) {
+      if (!hasVideo) return status("This browser cannot decode video (no WebCodecs)", "err");
+      configureDecoder(JSON.parse(dec.decode(b.subarray(1))));
+    } else if (b[0] === MSG.VFRAME) {
+      onVideoFrame(b);
+    } else if (b[0] === MSG.NOTICE) {
+      toast(dec.decode(b.subarray(1)));
+    } else if (b[0] === MSG.PING) {
+      const sent = new DataView(b.buffer, 1).getFloat64(0);
+      if (!document.body.classList.contains("live")) status("Connected, RTT " + (performance.now() - sent).toFixed(1) + " ms", "ok");
+    }
+  };
+  ws.onclose = () => { stopPing(); resetDecoder(); document.body.classList.remove("live"); $("go").disabled = false; if (!$("status").classList.contains("err")) status("Disconnected"); };
+  ws.onerror = () => status("Connection failed. Is the host's certificate trusted?", "err");
+}
+
+let timer = null;
+function startPing() {
+  timer = setInterval(() => {
+    if (ws?.readyState !== 1) return;
+    const p = new Uint8Array(8);
+    new DataView(p.buffer).setFloat64(0, performance.now());
+    ws.send(frame(MSG.PING, p));
+  }, 1000);
+}
+function stopPing() { clearInterval(timer); timer = null; }
+
+// ---- Input capture (viewer -> host) ----------------------------------------
+let toastT = null;
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => el.style.display = "none", 8000); }
+
+// KeyboardEvent.code -> macOS virtual keycode (physical keys, layout independent).
+const VK = {KeyA:0,KeyS:1,KeyD:2,KeyF:3,KeyH:4,KeyG:5,KeyZ:6,KeyX:7,KeyC:8,KeyV:9,IntlBackslash:10,KeyB:11,KeyQ:12,KeyW:13,KeyE:14,KeyR:15,KeyY:16,KeyT:17,
+Digit1:18,Digit2:19,Digit3:20,Digit4:21,Digit6:22,Digit5:23,Equal:24,Digit9:25,Digit7:26,Minus:27,Digit8:28,Digit0:29,BracketRight:30,KeyO:31,KeyU:32,BracketLeft:33,KeyI:34,KeyP:35,
+Enter:36,KeyL:37,KeyJ:38,Quote:39,KeyK:40,Semicolon:41,Backslash:42,Comma:43,Slash:44,KeyN:45,KeyM:46,Period:47,Tab:48,Space:49,Backquote:50,Backspace:51,Escape:53,
+MetaRight:54,MetaLeft:55,ShiftLeft:56,AltLeft:58,ControlLeft:59,ShiftRight:60,AltRight:61,ControlRight:62,
+NumpadDecimal:65,NumpadMultiply:67,NumpadAdd:69,NumpadDivide:75,NumpadEnter:76,NumpadSubtract:78,NumpadEqual:81,
+Numpad0:82,Numpad1:83,Numpad2:84,Numpad3:85,Numpad4:86,Numpad5:87,Numpad6:88,Numpad7:89,Numpad8:91,Numpad9:92,
+F5:96,F6:97,F7:98,F3:99,F8:100,F9:101,F11:103,F13:105,F14:107,F10:109,F12:111,F15:113,Insert:114,Home:115,PageUp:116,Delete:117,F4:118,End:119,F2:120,PageDown:121,F1:122,
+ArrowLeft:123,ArrowRight:124,ArrowDown:125,ArrowUp:126};
+const live = () => ws?.readyState === 1 && document.body.classList.contains("live");
+
+// Normalized position inside the displayed video (object-fit: contain letterboxing); null if outside.
+function norm(e) {
+  const r = canvas.getBoundingClientRect(), vw = canvas.width, vh = canvas.height;
+  if (!vw || !vh) return null;
+  const k = Math.min(r.width / vw, r.height / vh), w = vw * k, h = vh * k;
+  const x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
+  return x < 0 || x > 1 || y < 0 || y > 1 ? null : [x, y];
+}
+function sendInput(type, size, fill) {
+  const p = new DataView(new ArrayBuffer(size)); fill(p); ws.send(frame(type, new Uint8Array(p.buffer)));
+}
+// Mouse moves: coalesce to one message per animation frame.
+let pend = null, lastPos = [0.5, 0.5];
+function flushMove() {
+  const m = pend; pend = null;
+  if (m && live()) sendInput(MSG.MMOVE, 8, (p) => { p.setFloat32(0, m[0]); p.setFloat32(4, m[1]); });
+}
+canvas.addEventListener("mousemove", (e) => {
+  const n = norm(e); if (!n) return;
+  lastPos = n;
+  if (!pend) requestAnimationFrame(flushMove);
+  pend = n;
+});
+// DOM buttons 0 left,1 middle,2 right,3/4 back/forward -> CG numbering 0 left,1 right,2 middle,3+ other.
+const BTN = [0, 2, 1, 3, 4];
+const heldBtn = new Set();
+function mouseBtn(e, down) {
+  if (!live()) return;
+  const n = norm(e);
+  if (!n && down) return;                       // don't start clicks in the letterbox bars
+  if (!down && !heldBtn.has(e.button)) return;
+  e.preventDefault();
+  if (pend) flushMove();
+  const pos = n || [0, 0];
+  if (down) heldBtn.add(e.button); else heldBtn.delete(e.button);
+  sendInput(MSG.MBTN, 11, (p) => {
+    p.setUint8(0, BTN[e.button] ?? 3); p.setUint8(1, down ? 1 : 0);
+    p.setUint8(2, Math.min(Math.max(e.detail, 1), 3));
+    p.setFloat32(3, pos[0]); p.setFloat32(7, pos[1]);
+  });
+}
+canvas.addEventListener("mousedown", (e) => { canvas.focus(); mouseBtn(e, true); });
+window.addEventListener("mouseup", (e) => mouseBtn(e, false));   // window: catch releases outside the canvas
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("wheel", (e) => {
+  if (!live()) return;
+  e.preventDefault();
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1;
+  const c = (v) => Math.max(-32768, Math.min(32767, Math.round(-v * unit)));   // CG: positive = up/left
+  sendInput(MSG.SCROLL, 4, (p) => { p.setInt16(0, c(e.deltaX)); p.setInt16(2, c(e.deltaY)); });
+}, { passive: false });
+
+const heldKeys = new Set();
+function key(e, down) {
+  if (!live()) return;
+  const vk = VK[e.code];
+  if (vk === undefined) return;
+  e.preventDefault();
+  if (down) heldKeys.add(vk); else heldKeys.delete(vk);
+  // Browsers on macOS swallow keyup for keys pressed while Cmd is held: release them when Cmd goes up.
+  if (!down && (vk === 54 || vk === 55)) {
+    for (const k of heldKeys) if (k < 54 || k > 62) { heldKeys.delete(k); sendInput(MSG.KEY, 3, (p) => { p.setUint8(0, 0); p.setUint16(1, k); }); }
+  }
+  sendInput(MSG.KEY, 3, (p) => { p.setUint8(0, down ? 1 : 0); p.setUint16(1, vk); });
+}
+window.addEventListener("keydown", (e) => { if (e.target === document.body || e.target === canvas) key(e, true); });
+window.addEventListener("keyup", (e) => { if (e.target === document.body || e.target === canvas || heldKeys.has(VK[e.code])) key(e, false); });
+// Never leave keys/buttons stuck on the host when focus leaves this page.
+function releaseAll() {
+  if (live()) {
+    for (const vk of heldKeys) sendInput(MSG.KEY, 3, (p) => { p.setUint8(0, 0); p.setUint16(1, vk); });
+    for (const b of heldBtn) sendInput(MSG.MBTN, 11, (p) => { p.setUint8(0, BTN[b] ?? 3); p.setUint8(1, 0); p.setUint8(2, 1); p.setFloat32(3, lastPos[0]); p.setFloat32(7, lastPos[1]); });
+  }
+  heldKeys.clear(); heldBtn.clear();
+}
+window.addEventListener("blur", releaseAll);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); });
+
+$("f").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const pin = $("pin").value.trim();
+  if (!/^[0-9]{6}$/.test(pin)) return status("Enter the 6-digit PIN shown on the host", "err");
+  connect(pin);
+});
+if (store.get("token")) connect(null);
+</script>
+</body>
+</html>
