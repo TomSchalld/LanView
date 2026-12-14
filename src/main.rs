@@ -7,6 +7,7 @@ mod config;
 mod desec;
 mod dns;
 mod encode;
+mod i18n;
 mod input;
 mod protocol;
 mod server;

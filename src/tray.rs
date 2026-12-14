@@ -17,7 +17,12 @@ use tray_icon::{
     menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use crate::{auth::Auth, config::Config, server::Controller};
+use crate::{
+    auth::Auth,
+    config::Config,
+    i18n::{tr, trf},
+    server::Controller,
+};
 
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
@@ -36,31 +41,31 @@ pub fn run(auth: Arc<Auth>, ctl: Arc<Controller>, data_dir: PathBuf, has_ca: boo
     event_loop.set_activation_policy(ActivationPolicy::Accessory); // no Dock icon
 
     let menu = Menu::new();
-    let m_status = MenuItem::new("Starting…", false, None);
-    let m_pin = MenuItem::new("Pairing PIN: ……", false, None);
-    let m_copy = MenuItem::new("Copy PIN", true, None);
-    let m_new = MenuItem::new("Generate new PIN", true, None);
-    let m_pause = MenuItem::new("Pause sharing", true, None);
+    let m_status = MenuItem::new(tr("starting"), false, None);
+    let m_pin = MenuItem::new(trf("pin", "……"), false, None);
+    let m_copy = MenuItem::new(tr("copy"), true, None);
+    let m_new = MenuItem::new(tr("new"), true, None);
+    let m_pause = MenuItem::new(tr("pause"), true, None);
     let m_port = MenuItem::new(
-        if port_locked { "Change port… (fixed by command line)" } else { "Change port…" },
+        if port_locked { tr("port_fixed") } else { tr("port") },
         !port_locked,
         None,
     );
-    let m_acc = MenuItem::new("Accessibility", true, None);
-    let m_scr = MenuItem::new("Screen Recording", true, None);
-    let m_dir = MenuItem::new("Open data folder", has_ca, None);
-    let m_help = MenuItem::new("Help", true, None);
-    let m_lic = MenuItem::new("Open-source licenses", true, None);
+    let m_acc = MenuItem::new(tr("acc"), true, None);
+    let m_scr = MenuItem::new(tr("scr"), true, None);
+    let m_dir = MenuItem::new(tr("dir"), has_ca, None);
+    let m_help = MenuItem::new(tr("help"), true, None);
+    let m_lic = MenuItem::new(tr("lic"), true, None);
     let about = PredefinedMenuItem::about(
-        Some("About LanView"),
+        Some(tr("about")),
         Some(AboutMetadata {
             name: Some("LanView".into()),
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            comments: Some("View and control this Mac from a browser on your local network.".into()),
+            comments: Some(tr("about_desc").into()),
             ..Default::default()
         }),
     );
-    let m_quit = MenuItem::new("Quit", true, None);
+    let m_quit = MenuItem::new(tr("quit"), true, None);
     menu.append_items(&[
         &m_status,
         &PredefinedMenuItem::separator(),
@@ -94,23 +99,23 @@ pub fn run(auth: Arc<Auth>, ctl: Arc<Controller>, data_dir: PathBuf, has_ca: boo
     let mut pin = String::new();
     let refresh = move |pin: &mut String| {
         *pin = auth.current_pin().0;
-        m_pin.set_text(format!("Pairing PIN: {pin}"));
+        m_pin.set_text(trf("pin", pin));
         let acc = crate::input::accessibility_trusted();
         let scr = unsafe { CGPreflightScreenCaptureAccess() };
-        m_acc.set_text(format!("{} Accessibility (input){}", mark(acc), if acc { "" } else { " — click to grant" }));
-        m_scr.set_text(format!("{} Screen Recording{}", mark(scr), if scr { "" } else { " — click to grant" }));
+        m_acc.set_text(format!("{} {}{}", mark(acc), tr("acc"), if acc { "" } else { tr("grant") }));
+        m_scr.set_text(format!("{} {}{}", mark(scr), tr("scr"), if scr { "" } else { tr("grant") }));
         match (ctl.listening_port(), ctl.error()) {
             (Some(p), _) => {
-                m_status.set_text(format!("Listening on port {p}"));
-                m_pause.set_text("Pause sharing");
+                m_status.set_text(trf("listening", &p.to_string()));
+                m_pause.set_text(tr("pause"));
             }
             (None, Some(e)) => {
-                m_status.set_text(format!("Not listening: {e}"));
-                m_pause.set_text("Resume sharing");
+                m_status.set_text(trf("notlisten", &e.to_string()));
+                m_pause.set_text(tr("resume"));
             }
             (None, None) => {
-                m_status.set_text("Paused — not listening");
-                m_pause.set_text("Resume sharing");
+                m_status.set_text(tr("paused"));
+                m_pause.set_text(tr("resume"));
             }
         }
     };
@@ -154,7 +159,7 @@ pub fn run(auth: Arc<Auth>, ctl: Arc<Controller>, data_dir: PathBuf, has_ca: boo
                     ctl2.pause();
                 } else if let Err(e) = ctl2.resume() {
                     let msg = format!("{e:#}");
-                    std::thread::spawn(move || alert("Cannot resume sharing", &msg));
+                    std::thread::spawn(move || alert(tr("no_resume"), &msg));
                 }
                 refresh(&mut pin);
             } else if ev.id == id_port {
@@ -187,18 +192,18 @@ pub fn run(auth: Arc<Auth>, ctl: Arc<Controller>, data_dir: PathBuf, has_ca: boo
 /// Ask for a port with a standard macOS dialog, then move the listener (ends any active session).
 fn change_port(ctl: &Arc<Controller>, data_dir: &std::path::Path) {
     let cur = ctl.listening_port().map(|p| p.to_string()).unwrap_or_default();
-    let Some(text) = ask("Port to listen on (1024–65535). Any connected viewer is disconnected.", &cur) else {
+    let Some(text) = ask(tr("port_prompt"), &cur) else {
         return;
     };
     let port = match text.trim().parse::<u16>() {
         Ok(p) if p >= 1024 => p,
-        _ => return alert("Invalid port", "Enter a number between 1024 and 65535."),
+        _ => return alert(tr("bad_port"), tr("bad_port_msg")),
     };
     if let Err(e) = ctl.set_port(port) {
-        return alert("Cannot change port", &format!("{e:#}"));
+        return alert(tr("no_change"), &format!("{e:#}"));
     }
     if let Err(e) = Config::save_port(data_dir, port) {
-        alert("Port changed, but not saved", &format!("{e:#}"));
+        alert(tr("not_saved"), &format!("{e:#}"));
     }
 }
 
